@@ -9,10 +9,14 @@
 (function(global) {
   "use strict";
 
-  let filtroEstadoServicios = '';
-  let filtroTicketsV2 = 'todos';
-  let currentOrdSortCol = (typeof window !== 'undefined' && window.currentOrdSortCol) || 'reciente';
-  let currentOrdSortDir = (typeof window !== 'undefined' && window.currentOrdSortDir) || 'desc';
+let filtroEstadoServicios = '';
+let filtroTicketsV2 = 'todos';
+let currentOrdSortCol = (typeof window !== 'undefined' && window.currentOrdSortCol) || 'id';
+let currentOrdSortDir = (typeof window !== 'undefined' && window.currentOrdSortDir) || 'desc';
+let ordenAntiguedadModo = (typeof window !== 'undefined' && window.ordenAntiguedadModo) || 'mod'; // 'mod' o 'crea'
+let ordenAntiguedadRango = (typeof window !== 'undefined' && window.ordenAntiguedadRango) || ''; // '' (todas), '1_7', '8_15', 'gt_15'
+let ordenTipoFiltro = (typeof window !== 'undefined' && window.ordenTipoFiltro) || '';
+let ordenSupervisorFiltro = (typeof window !== 'undefined' && window.ordenSupervisorFiltro) || '';
 
 function safeNormStr(s) {
   if (typeof normStr === 'function') return normStr(s);
@@ -116,18 +120,506 @@ function setFiltroTicketsV2(estado) {
 }
 
 function toggleSortOrdenes(col) {
-  if (currentOrdSortCol === col) {
+  const targetCol = (col === 'folio') ? 'id' : col;
+  if (currentOrdSortCol === targetCol) {
     currentOrdSortDir = currentOrdSortDir === 'asc' ? 'desc' : 'asc';
   } else {
-    currentOrdSortCol = col;
-    currentOrdSortDir = 'asc';
+    currentOrdSortCol = targetCol;
+    currentOrdSortDir = (['id', 'folio', 'fecha', 'fecha-mod', 'fecha-modificacion'].includes(targetCol)) ? 'desc' : 'asc';
   }
   if (typeof window !== 'undefined') {
     window.currentOrdSortCol = currentOrdSortCol;
     window.currentOrdSortDir = currentOrdSortDir;
   }
+  actualizarUIOrdenSortMenu();
   filtrarOrdenes('servicios');
   filtrarOrdenes();
+}
+
+// ===== FILTRO DE TIPO DE SERVICIO (ÓRDENES) =====
+function toggleOrdenTipoFilterMenu(e) {
+  if (typeof document === 'undefined') return;
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('menu-ord-tipo-filter');
+  if (!menu) return;
+  const isOpen = menu.style.display === 'block';
+  const mSup = document.getElementById('menu-ord-sup-filter');
+  const mAnt = document.getElementById('menu-ord-antiguedad-filter');
+  const mSort = document.getElementById('menu-ord-sort');
+  if (mSup) mSup.style.display = 'none';
+  if (mAnt) mAnt.style.display = 'none';
+  if (mSort) mSort.style.display = 'none';
+
+  menu.style.display = isOpen ? 'none' : 'block';
+  if (!isOpen) {
+    actualizarUIOrdenTipoFilter();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+}
+
+function setOrdenTipoFilter(val) {
+  ordenTipoFiltro = val || '';
+  if (typeof window !== 'undefined') window.ordenTipoFiltro = ordenTipoFiltro;
+  if (typeof document !== 'undefined') {
+    const sel = document.getElementById('filter-ord-tipo');
+    if (sel) {
+      if (val && !Array.from(sel.options).some(o => o.value === val)) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        sel.appendChild(opt);
+      }
+      sel.value = val || '';
+    }
+    actualizarUIOrdenTipoFilter();
+    const menu = document.getElementById('menu-ord-tipo-filter');
+    if (menu) menu.style.display = 'none';
+  }
+  filtrarOrdenes('servicios');
+  filtrarOrdenes();
+}
+
+function actualizarUIOrdenTipoFilter(tiposList) {
+  if (typeof document === 'undefined') return;
+  const sel = document.getElementById('filter-ord-tipo');
+  const currentVal = (sel ? sel.value : '') || ordenTipoFiltro;
+  const btn = document.getElementById('btn-ord-tipo-filter');
+  const label = document.getElementById('label-ord-tipo-filter');
+  const listContainer = document.getElementById('ord-tipo-filter-options-list');
+
+  if (label) {
+    label.textContent = currentVal ? currentVal : 'Todos los Tipos';
+  }
+  if (btn) {
+    if (currentVal) {
+      btn.style.background = 'var(--accent-light)';
+      btn.style.color = 'var(--accent)';
+      btn.style.borderColor = 'var(--accent)';
+    } else {
+      btn.style.background = 'var(--bg-card)';
+      btn.style.color = 'var(--text-secondary)';
+      btn.style.borderColor = 'var(--border)';
+    }
+  }
+
+  let options = [];
+  if (Array.isArray(tiposList) && tiposList.length > 0) {
+    options = tiposList;
+  } else if (sel && sel.options && sel.options.length > 1) {
+    options = Array.from(sel.options).map(o => o.value).filter(Boolean);
+  } else {
+    const baseTipos = [
+      'Servicio preventivo',
+      'Servicio correctivo',
+      'Servicio',
+      'Garantía',
+      'Inspección',
+      'Entrega y puesta en marcha',
+      'Pre-entrega',
+      'Entrega Refacciones'
+    ];
+    const allTipos = new Set(baseTipos);
+    const ords = (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) ? ordenes : ((typeof window !== 'undefined' && Array.isArray(window.ordenes)) ? window.ordenes : []);
+    ords.forEach(o => {
+      if (o && o.tipo) {
+        const t = String(o.tipo).trim();
+        if (t && t !== '-') allTipos.add(t);
+      }
+    });
+    options = Array.from(allTipos).filter(Boolean).sort((a,b) => a.localeCompare(b, 'es', { sensitivity: 'base' }));
+    if (sel) {
+      sel.innerHTML = '<option value="">Todos los Tipos</option>' + options.map(t => `<option value="${t}">${t}</option>`).join('');
+      if (currentVal) sel.value = currentVal;
+    }
+  }
+
+  if (listContainer) {
+    const iconForTipo = (tipo) => {
+      const t = String(tipo || '').toLowerCase();
+      if (t.includes('refacc')) return 'package';
+      if (t.includes('preventiv')) return 'calendar';
+      if (t.includes('servici') || t.includes('manten')) return 'wrench';
+      if (t.includes('garant')) return 'shield-check';
+      if (t.includes('inspecc')) return 'search';
+      if (t.includes('entrega') || t.includes('puesta') || t.includes('marcha')) return 'truck';
+      if (t.includes('correctiv') || t.includes('falla')) return 'alert-triangle';
+      return 'tag';
+    };
+
+    let html = `
+      <button type="button" class="tipo-opt-row" onclick="window.setOrdenTipoFilter('')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: ${!currentVal ? 'var(--bg-hover)' : 'transparent'}; color: ${!currentVal ? 'var(--accent)' : 'var(--text-primary)'}; font-size: 0.8rem; font-weight: ${!currentVal ? '600' : '500'}; cursor: pointer; text-align: left; transition: all 0.15s;">
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <i data-lucide="tags" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+          <span>Todos los Tipos</span>
+        </div>
+        <i data-lucide="check" style="width: 13px; height: 13px; display: ${!currentVal ? 'inline-block' : 'none'};"></i>
+      </button>
+    `;
+
+    options.forEach(tipo => {
+      const isAct = (tipo === currentVal);
+      const icon = iconForTipo(tipo);
+      html += `
+        <button type="button" class="tipo-opt-row" onclick="window.setOrdenTipoFilter('${tipo.replace(/'/g, "\\'")}')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: ${isAct ? 'var(--bg-hover)' : 'transparent'}; color: ${isAct ? 'var(--accent)' : 'var(--text-primary)'}; font-size: 0.8rem; font-weight: ${isAct ? '600' : '500'}; cursor: pointer; text-align: left; transition: all 0.15s;">
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <i data-lucide="${icon}" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+            <span>${tipo}</span>
+          </div>
+          <i data-lucide="check" style="width: 13px; height: 13px; display: ${isAct ? 'inline-block' : 'none'};"></i>
+        </button>
+      `;
+    });
+
+    listContainer.innerHTML = html;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+}
+
+// ===== FILTRO DE SUPERVISOR / RESPONSABLE (ÓRDENES) =====
+function toggleOrdenSupervisorFilterMenu(e) {
+  if (typeof document === 'undefined') return;
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('menu-ord-sup-filter');
+  if (!menu) return;
+  const isOpen = menu.style.display === 'block';
+  const mTipo = document.getElementById('menu-ord-tipo-filter');
+  const mAnt = document.getElementById('menu-ord-antiguedad-filter');
+  const mSort = document.getElementById('menu-ord-sort');
+  if (mTipo) mTipo.style.display = 'none';
+  if (mAnt) mAnt.style.display = 'none';
+  if (mSort) mSort.style.display = 'none';
+
+  menu.style.display = isOpen ? 'none' : 'block';
+  if (!isOpen) {
+    actualizarUIOrdenSupervisorFilter();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+}
+
+function setOrdenSupervisorFilter(val) {
+  ordenSupervisorFiltro = val || '';
+  if (typeof window !== 'undefined') window.ordenSupervisorFiltro = ordenSupervisorFiltro;
+  if (typeof document !== 'undefined') {
+    const sel = document.getElementById('filter-ord-supervisor');
+    if (sel) {
+      if (val && !Array.from(sel.options).some(o => o.value === val)) {
+        const opt = document.createElement('option');
+        opt.value = val;
+        opt.textContent = val;
+        sel.appendChild(opt);
+      }
+      sel.value = val || '';
+    }
+    actualizarUIOrdenSupervisorFilter();
+    const menu = document.getElementById('menu-ord-sup-filter');
+    if (menu) menu.style.display = 'none';
+  }
+  filtrarOrdenes('servicios');
+  filtrarOrdenes();
+}
+
+function actualizarUIOrdenSupervisorFilter() {
+  if (typeof document === 'undefined') return;
+  const sel = document.getElementById('filter-ord-supervisor');
+  const currentVal = (sel ? sel.value : '') || ordenSupervisorFiltro;
+  const btn = document.getElementById('btn-ord-sup-filter');
+  const label = document.getElementById('label-ord-sup-filter');
+  const listContainer = document.getElementById('ord-sup-filter-options-list');
+
+  if (label) {
+    label.textContent = currentVal ? currentVal : 'Cualquier Supervisor';
+  }
+  if (btn) {
+    if (currentVal) {
+      btn.style.background = 'var(--accent-light)';
+      btn.style.color = 'var(--accent)';
+      btn.style.borderColor = 'var(--accent)';
+    } else {
+      btn.style.background = 'var(--bg-card)';
+      btn.style.color = 'var(--text-secondary)';
+      btn.style.borderColor = 'var(--border)';
+    }
+  }
+
+  if (listContainer && sel && sel.options) {
+    const options = Array.from(sel.options).map(o => o.value).filter(Boolean);
+    let html = `
+      <button type="button" class="sup-opt-row" onclick="window.setOrdenSupervisorFilter('')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: ${!currentVal ? 'var(--bg-hover)' : 'transparent'}; color: ${!currentVal ? 'var(--accent)' : 'var(--text-primary)'}; font-size: 0.8rem; font-weight: ${!currentVal ? '600' : '500'}; cursor: pointer; text-align: left; transition: all 0.15s;">
+        <div style="display: flex; align-items: center; gap: 0.5rem;">
+          <i data-lucide="users" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+          <span>Cualquier Supervisor</span>
+        </div>
+        <i data-lucide="check" style="width: 13px; height: 13px; display: ${!currentVal ? 'inline-block' : 'none'};"></i>
+      </button>
+    `;
+
+    options.forEach(sup => {
+      const isAct = (sup === currentVal);
+      html += `
+        <button type="button" class="sup-opt-row" onclick="window.setOrdenSupervisorFilter('${sup.replace(/'/g, "\\'")}')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: ${isAct ? 'var(--bg-hover)' : 'transparent'}; color: ${isAct ? 'var(--accent)' : 'var(--text-primary)'}; font-size: 0.8rem; font-weight: ${isAct ? '600' : '500'}; cursor: pointer; text-align: left; transition: all 0.15s;">
+          <div style="display: flex; align-items: center; gap: 0.5rem;">
+            <i data-lucide="user" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+            <span>${sup}</span>
+          </div>
+          <i data-lucide="check" style="width: 13px; height: 13px; display: ${isAct ? 'inline-block' : 'none'};"></i>
+        </button>
+      `;
+    });
+
+    listContainer.innerHTML = html;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+}
+
+// ===== FILTRO DE ANTIGÜEDAD (ÓRDENES) =====
+function toggleOrdenAntiguedadFilterMenu(e) {
+  if (typeof document === 'undefined') return;
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('menu-ord-antiguedad-filter');
+  if (!menu) return;
+  const isOpen = menu.style.display === 'block';
+  const mTipo = document.getElementById('menu-ord-tipo-filter');
+  const mSup = document.getElementById('menu-ord-sup-filter');
+  const mSort = document.getElementById('menu-ord-sort');
+  if (mTipo) mTipo.style.display = 'none';
+  if (mSup) mSup.style.display = 'none';
+  if (mSort) mSort.style.display = 'none';
+
+  menu.style.display = isOpen ? 'none' : 'block';
+  if (!isOpen) {
+    actualizarUIOrdenAntiguedadFilter();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+}
+
+function cambiarModoOrdenAntiguedad(modo) {
+  ordenAntiguedadModo = modo;
+  if (typeof window !== 'undefined') window.ordenAntiguedadModo = modo;
+  if (typeof document !== 'undefined') {
+    const tabMod = document.getElementById('tab-ord-antiguedad-mod');
+    const tabCrea = document.getElementById('tab-ord-antiguedad-crea');
+    if (tabMod && tabCrea) {
+      if (modo === 'mod') {
+        tabMod.style.background = 'var(--bg-card)';
+        tabMod.style.color = 'var(--accent)';
+        tabMod.style.boxShadow = 'var(--shadow-sm)';
+        tabCrea.style.background = 'transparent';
+        tabCrea.style.color = 'var(--text-muted)';
+        tabCrea.style.boxShadow = 'none';
+      } else {
+        tabCrea.style.background = 'var(--bg-card)';
+        tabCrea.style.color = 'var(--accent)';
+        tabCrea.style.boxShadow = 'var(--shadow-sm)';
+        tabMod.style.background = 'transparent';
+        tabMod.style.color = 'var(--text-muted)';
+        tabMod.style.boxShadow = 'none';
+      }
+    }
+  }
+  if (ordenAntiguedadRango) {
+    actualizarUIOrdenAntiguedadFilter();
+    filtrarOrdenes('servicios');
+    filtrarOrdenes();
+  }
+}
+
+function setOrdenAntiguedadRango(rango) {
+  ordenAntiguedadRango = rango;
+  if (typeof window !== 'undefined') window.ordenAntiguedadRango = rango;
+  actualizarUIOrdenAntiguedadFilter();
+  if (typeof document !== 'undefined') {
+    const menu = document.getElementById('menu-ord-antiguedad-filter');
+    if (menu) menu.style.display = 'none';
+  }
+  filtrarOrdenes('servicios');
+  filtrarOrdenes();
+}
+
+function setOrdenAntiguedadFilter(val) {
+  setOrdenAntiguedadRango(val);
+}
+
+function actualizarUIOrdenAntiguedadFilter() {
+  if (typeof document === 'undefined') return;
+  const btn = document.getElementById('btn-ord-antiguedad-filter');
+  const label = document.getElementById('label-ord-antiguedad-filter');
+  const rows = document.querySelectorAll('.ord-antiguedad-opt-row');
+  
+  rows.forEach(r => {
+    const isAct = r.dataset.rango === (ordenAntiguedadRango || '');
+    r.style.background = isAct ? 'var(--bg-hover)' : 'transparent';
+    r.style.color = isAct ? 'var(--accent)' : 'var(--text-primary)';
+    r.style.fontWeight = isAct ? '600' : '500';
+    const check = r.querySelector('.ord-antiguedad-check');
+    if (check) check.style.display = isAct ? 'inline-block' : 'none';
+  });
+
+  if (!ordenAntiguedadRango) {
+    if (label) label.textContent = 'Antigüedad';
+    if (btn) {
+      btn.style.background = 'var(--bg-card)';
+      btn.style.color = 'var(--text-secondary)';
+      btn.style.borderColor = 'var(--border)';
+    }
+  } else {
+    const modoName = ordenAntiguedadModo === 'mod' ? 'Modif' : 'Creación';
+    const rangoNames = { '1_7': '1 a 7 d', '8_15': '8 a 15 d', 'gt_15': '+15 d' };
+    const text = `${modoName}: ${rangoNames[ordenAntiguedadRango] || ordenAntiguedadRango}`;
+    if (label) label.textContent = text;
+    if (btn) {
+      btn.style.background = 'var(--accent-light)';
+      btn.style.color = 'var(--accent)';
+      btn.style.borderColor = 'var(--accent)';
+    }
+  }
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+// ===== ORDENAMIENTO (ÓRDENES) =====
+function toggleOrdenSortMenu(e) {
+  if (typeof document === 'undefined') return;
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('menu-ord-sort');
+  if (!menu) return;
+  const isOpen = menu.style.display === 'block';
+  const mTipo = document.getElementById('menu-ord-tipo-filter');
+  const mSup = document.getElementById('menu-ord-sup-filter');
+  const mAnt = document.getElementById('menu-ord-antiguedad-filter');
+  if (mTipo) mTipo.style.display = 'none';
+  if (mSup) mSup.style.display = 'none';
+  if (mAnt) mAnt.style.display = 'none';
+
+  menu.style.display = isOpen ? 'none' : 'block';
+  if (!isOpen) {
+    actualizarUIOrdenSortMenu();
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+}
+
+function setOrdenSortDirection(dir) {
+  if (dir !== 'asc' && dir !== 'desc') return;
+  currentOrdSortDir = dir;
+  if (typeof window !== 'undefined') window.currentOrdSortDir = dir;
+  actualizarUIOrdenSortMenu();
+  filtrarOrdenes('servicios');
+  filtrarOrdenes();
+}
+
+function seleccionarColumnaOrdenServicio(col) {
+  const colNorm = (col === 'fecha-mod') ? 'fecha-mod' : col;
+  const currentNorm = (currentOrdSortCol === 'id' || currentOrdSortCol === 'folio') ? 'id' : 
+                      (currentOrdSortCol === 'fecha-modificacion' || currentOrdSortCol === 'fecha-mod') ? 'fecha-mod' : currentOrdSortCol;
+  if (currentNorm === colNorm) {
+    currentOrdSortDir = currentOrdSortDir === 'asc' ? 'desc' : 'asc';
+  } else {
+    currentOrdSortCol = col;
+    if (['id', 'folio', 'fecha', 'fecha-mod', 'fecha-modificacion'].includes(col)) {
+      currentOrdSortDir = 'desc';
+    } else {
+      currentOrdSortDir = 'asc';
+    }
+  }
+  if (typeof window !== 'undefined') {
+    window.currentOrdSortCol = currentOrdSortCol;
+    window.currentOrdSortDir = currentOrdSortDir;
+  }
+  actualizarUIOrdenSortMenu();
+  if (typeof document !== 'undefined') {
+    const menu = document.getElementById('menu-ord-sort');
+    if (menu) menu.style.display = 'none';
+  }
+  filtrarOrdenes('servicios');
+  filtrarOrdenes();
+}
+
+function actualizarUIOrdenSortMenu() {
+  if (typeof document === 'undefined') return;
+  const colNorm = (currentOrdSortCol === 'id' || currentOrdSortCol === 'folio') ? 'id' : 
+                  (currentOrdSortCol === 'fecha-modificacion' || currentOrdSortCol === 'fecha-mod') ? 'fecha-mod' :
+                  (currentOrdSortCol === 'reciente') ? 'id' : currentOrdSortCol;
+  const isAsc = currentOrdSortDir === 'asc';
+
+  // Botones de dirección en popover
+  const btnDesc = document.getElementById('btn-ord-sort-dir-desc');
+  const btnAsc = document.getElementById('btn-ord-sort-dir-asc');
+  if (btnDesc && btnAsc) {
+    if (!isAsc) {
+      btnDesc.style.background = 'var(--bg-card)';
+      btnDesc.style.color = 'var(--accent)';
+      btnDesc.style.boxShadow = 'var(--shadow-sm)';
+      btnAsc.style.background = 'transparent';
+      btnAsc.style.color = 'var(--text-muted)';
+      btnAsc.style.boxShadow = 'none';
+    } else {
+      btnAsc.style.background = 'var(--bg-card)';
+      btnAsc.style.color = 'var(--accent)';
+      btnAsc.style.boxShadow = 'var(--shadow-sm)';
+      btnDesc.style.background = 'transparent';
+      btnDesc.style.color = 'var(--text-muted)';
+      btnDesc.style.boxShadow = 'none';
+    }
+  }
+
+  const colMeta = {
+    'id': { name: 'Folio', descLabel: 'Mayor a Menor', ascLabel: 'Menor a Mayor', shortDesc: 'Mayor', shortAsc: 'Menor' },
+    'folio': { name: 'Folio', descLabel: 'Mayor a Menor', ascLabel: 'Menor a Mayor', shortDesc: 'Mayor', shortAsc: 'Menor' },
+    'fecha-mod': { name: 'Última Modif.', descLabel: 'Más reciente', ascLabel: 'Más antigua', shortDesc: 'Reciente', shortAsc: 'Antigua' },
+    'fecha': { name: 'Fecha Creación', descLabel: 'Más reciente', ascLabel: 'Más antigua', shortDesc: 'Reciente', shortAsc: 'Antigua' },
+    'cliente': { name: 'Cliente', descLabel: 'Z → A', ascLabel: 'A → Z', shortDesc: 'Z-A', shortAsc: 'A-Z' },
+    'tecnico': { name: 'Responsables', descLabel: 'Z → A', ascLabel: 'A → Z', shortDesc: 'Z-A', shortAsc: 'A-Z' },
+    'tipo': { name: 'Tipo', descLabel: 'Z → A', ascLabel: 'A → Z', shortDesc: 'Z-A', shortAsc: 'A-Z' },
+    'estado': { name: 'Estado', descLabel: 'Z → A', ascLabel: 'A → Z', shortDesc: 'Z-A', shortAsc: 'A-Z' },
+    'modelo': { name: 'Modelo', descLabel: 'Z → A', ascLabel: 'A → Z', shortDesc: 'Z-A', shortAsc: 'A-Z' },
+    'ubicacion': { name: 'Ubicación', descLabel: 'Z → A', ascLabel: 'A → Z', shortDesc: 'Z-A', shortAsc: 'A-Z' }
+  };
+
+  const currentMeta = colMeta[colNorm] || { name: colNorm, descLabel: 'Desc', ascLabel: 'Asc', shortDesc: 'Desc', shortAsc: 'Asc' };
+
+  // Actualizar texto del botón principal
+  const labelBtn = document.getElementById('label-ord-sort');
+  if (labelBtn) {
+    const dirText = isAsc ? currentMeta.shortAsc : currentMeta.shortDesc;
+    labelBtn.textContent = `${currentMeta.name} (${dirText})`;
+  }
+
+  // Actualizar filas de opciones del menú
+  const rows = document.querySelectorAll('.ord-sort-opt-row');
+  rows.forEach(r => {
+    const col = r.dataset.col;
+    const isAct = col === colNorm;
+    r.style.background = isAct ? 'var(--bg-hover)' : 'transparent';
+    r.style.color = isAct ? 'var(--accent)' : 'var(--text-primary)';
+    r.style.fontWeight = isAct ? '600' : '500';
+
+    const check = r.querySelector('.ord-sort-check');
+    if (check) check.style.display = isAct ? 'inline-block' : 'none';
+
+    const sub = r.querySelector('.ord-sort-opt-sublabel');
+    if (sub && colMeta[col]) {
+      sub.textContent = isAsc ? colMeta[col].ascLabel : colMeta[col].descLabel;
+    }
+  });
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('click', function(e) {
+    const popovers = [
+      { menu: document.getElementById('menu-ord-tipo-filter'), btn: document.getElementById('btn-ord-tipo-filter') },
+      { menu: document.getElementById('menu-ord-sup-filter'), btn: document.getElementById('btn-ord-sup-filter') },
+      { menu: document.getElementById('menu-ord-antiguedad-filter'), btn: document.getElementById('btn-ord-antiguedad-filter') },
+      { menu: document.getElementById('menu-ord-sort'), btn: document.getElementById('btn-ord-sort') }
+    ];
+
+    popovers.forEach(p => {
+      if (p.menu && p.menu.style.display === 'block') {
+        if (!p.menu.contains(e.target) && (!p.btn || !p.btn.contains(e.target))) {
+          p.menu.style.display = 'none';
+        }
+      }
+    });
+  });
 }
 
 function badgeEstado(estado) {
@@ -148,7 +640,7 @@ function renderTabla(ctx) {
     else if (typeof window !== 'undefined' && typeof window.actualizarFiltrosPersonal === 'function') window.actualizarFiltrosPersonal();
   } catch (e) {}
 
-  const isServiciosView = ctx === 'servicios';
+  const isServiciosView = ctx === 'servicios' || (!ctx && typeof document !== 'undefined' && !!document.getElementById('tabla-body-servicios'));
   const currentSession = (typeof window !== 'undefined' && window.currentSession) ? window.currentSession : null;
   const usuarios = (typeof window !== 'undefined' && Array.isArray(window.usuarios)) ? window.usuarios : [];
   const tickets = (typeof window !== 'undefined' && Array.isArray(window.tickets)) ? window.tickets : [];
@@ -227,6 +719,49 @@ function renderTabla(ctx) {
     filtradas = filtradas.filter(o => (o.estado || '').toLowerCase() === filtroEstadoServicios.toLowerCase());
   }
 
+  // Filtro por Tipo de Servicio
+  const ordTipoFilter = (typeof document !== 'undefined' ? document.getElementById('filter-ord-tipo')?.value : '') || ordenTipoFiltro;
+  if (ordTipoFilter) {
+    const tfNorm = safeNormStr(ordTipoFilter);
+    filtradas = filtradas.filter(o => {
+      const oTipo = safeNormStr(o.tipo || '');
+      return oTipo === tfNorm || oTipo.includes(tfNorm) || tfNorm.includes(oTipo);
+    });
+  }
+
+  // Filtro por Antigüedad
+  const activeAntRango = (typeof window !== 'undefined' && window.ordenAntiguedadRango) || ordenAntiguedadRango;
+  if (activeAntRango) {
+    const nowTime = new Date().getTime();
+    const msPerDay = 1000 * 60 * 60 * 24;
+    const modo = (typeof window !== 'undefined' && window.ordenAntiguedadModo) || ordenAntiguedadModo || 'mod';
+
+    filtradas = filtradas.filter(o => {
+      if (!o) return false;
+      let targetDateStr = null;
+      if (modo === 'mod') {
+        let lastBitDate = null;
+        if (o.bitacora && Array.isArray(o.bitacora) && o.bitacora.length > 0) {
+          const bDates = o.bitacora.map(b => b && b.fecha).filter(Boolean);
+          if (bDates.length > 0) lastBitDate = bDates[bDates.length - 1];
+        }
+        targetDateStr = o.updated_at || o.fecha_modificacion || o.fechaModificacion || lastBitDate || o.created_at || o.fechaCreacion || o.fecha;
+      } else {
+        targetDateStr = o.created_at || o.fechaCreacion || o.fecha;
+      }
+
+      if (!targetDateStr) return false;
+      const targetTime = new Date(targetDateStr).getTime();
+      if (isNaN(targetTime)) return false;
+
+      const diffDays = (nowTime - targetTime) / msPerDay;
+      if (activeAntRango === '1_7') return diffDays <= 7;
+      if (activeAntRango === '8_15') return diffDays > 7 && diffDays <= 15;
+      if (activeAntRango === 'gt_15') return diffDays > 15;
+      return true;
+    });
+  }
+
     let tecFilter = document.getElementById('filter-ord-tecnico')?.value;
     let supFilter = document.getElementById('filter-ord-supervisor')?.value;
     
@@ -269,8 +804,8 @@ function renderTabla(ctx) {
         tecFilter = currentUser ? currentUser.nombre : (activeSession.nombre || '');
       }
     }
-    if (userRole === 'supervisor') {
-      supFilter = document.getElementById('filter-ord-supervisor')?.value || '';
+    if (isServiciosView || userRole === 'supervisor') {
+      supFilter = (typeof document !== 'undefined' ? document.getElementById('filter-ord-supervisor')?.value : '') || ordenSupervisorFiltro || '';
     }
     
     if (tecFilter || supFilter) {
@@ -377,7 +912,15 @@ function renderTabla(ctx) {
                  if (tkAssignedLower.includes(supNameLower)) passSupTicket = true;
               }
            }
-           passSup = passSupClient || passSupTicket || isCreator;
+           let passBitacora = false;
+           if (o.bitacora && Array.isArray(o.bitacora)) {
+             passBitacora = o.bitacora.some(b => {
+               if (!b || !b.tecnico) return false;
+               const bNorm = safeNormStr(b.tecnico);
+               return bNorm === supNameLower || bNorm.includes(supNameLower) || supNameLower.includes(bNorm);
+             });
+           }
+           passSup = passSupClient || passSupTicket || isCreator || passBitacora;
         }
         
         return passTec && passSup;
@@ -400,54 +943,81 @@ function renderTabla(ctx) {
     });
 
   // ORDENAMIENTO
-  if (currentOrdSortCol !== 'reciente') {
-    filtradas.sort((a, b) => {
-      let valA = a[currentOrdSortCol] || '';
-      let valB = b[currentOrdSortCol] || '';
-      
-      if (currentOrdSortCol === 'id') {
-        const numA = parseInt(valA.replace(/\D/g, '')) || 0;
-        const numB = parseInt(valB.replace(/\D/g, '')) || 0;
+  filtradas.sort((a, b) => {
+    let valA = a[currentOrdSortCol] || '';
+    let valB = b[currentOrdSortCol] || '';
+    
+    if (currentOrdSortCol === 'id' || currentOrdSortCol === 'folio') {
+      const folA = a.folio || a.numero_orden || a.id || '';
+      const folB = b.folio || b.numero_orden || b.id || '';
+      const numA = parseInt(String(folA).replace(/\D/g, '')) || 0;
+      const numB = parseInt(String(folB).replace(/\D/g, '')) || 0;
+      if (numA !== numB) {
         return currentOrdSortDir === 'asc' ? numA - numB : numB - numA;
-      } else if (currentOrdSortCol === 'fecha') {
-        const dateA = new Date(valA).getTime() || 0;
-        const dateB = new Date(valB).getTime() || 0;
-        return currentOrdSortDir === 'asc' ? dateA - dateB : dateB - dateA;
-      } else if (currentOrdSortCol === 'tecnico') {
-        let tecA = '';
-        if (a.tecnicosAsignados && Array.isArray(a.tecnicosAsignados) && a.tecnicosAsignados.length > 0) tecA = a.tecnicosAsignados.map(safeResolveTecnicoNombre).filter(Boolean).join(', ');
-        else if (a.tecnico) tecA = safeResolveTecnicoNombre(a.tecnico);
-        let tecB = '';
-        if (b.tecnicosAsignados && Array.isArray(b.tecnicosAsignados) && b.tecnicosAsignados.length > 0) tecB = b.tecnicosAsignados.map(safeResolveTecnicoNombre).filter(Boolean).join(', ');
-        else if (b.tecnico) tecB = safeResolveTecnicoNombre(b.tecnico);
-        valA = tecA.toLowerCase();
-        valB = tecB.toLowerCase();
-        if (valA < valB) return currentOrdSortDir === 'asc' ? -1 : 1;
-        if (valA > valB) return currentOrdSortDir === 'asc' ? 1 : -1;
-        return 0;
-      } else {
-        valA = valA.toString().toLowerCase();
-        valB = valB.toString().toLowerCase();
-        if (valA < valB) return currentOrdSortDir === 'asc' ? -1 : 1;
-        if (valA > valB) return currentOrdSortDir === 'asc' ? 1 : -1;
-        return 0;
       }
-    });
-  } else {
-    // Ordenamiento por defecto (recientes primero)
-    filtradas.sort((a, b) => new Date(b.fecha) - new Date(a.fecha));
-  }
+      return currentOrdSortDir === 'asc' 
+        ? String(folA).localeCompare(String(folB), 'es', { numeric: true })
+        : String(folB).localeCompare(String(folA), 'es', { numeric: true });
+    } else if (currentOrdSortCol === 'fecha' || currentOrdSortCol === 'fecha-creacion') {
+      const dateA = new Date(a.created_at || a.fechaCreacion || a.fecha).getTime() || 0;
+      const dateB = new Date(b.created_at || b.fechaCreacion || b.fecha).getTime() || 0;
+      return currentOrdSortDir === 'asc' ? dateA - dateB : dateB - dateA;
+    } else if (currentOrdSortCol === 'fecha-mod' || currentOrdSortCol === 'fecha-modificacion') {
+      const getModTime = (item) => {
+        let lastB = (item.bitacora && item.bitacora.length > 0) ? item.bitacora[item.bitacora.length - 1].fecha : null;
+        let d = item.updated_at || item.fecha_modificacion || item.fechaModificacion || lastB || item.created_at || item.fecha;
+        return new Date(d).getTime() || 0;
+      };
+      return currentOrdSortDir === 'asc' ? getModTime(a) - getModTime(b) : getModTime(b) - getModTime(a);
+    } else if (currentOrdSortCol === 'tecnico') {
+      let tecA = '';
+      if (a.tecnicosAsignados && Array.isArray(a.tecnicosAsignados) && a.tecnicosAsignados.length > 0) tecA = a.tecnicosAsignados.map(safeResolveTecnicoNombre).filter(Boolean).join(', ');
+      else if (a.tecnico) tecA = safeResolveTecnicoNombre(a.tecnico);
+      let tecB = '';
+      if (b.tecnicosAsignados && Array.isArray(b.tecnicosAsignados) && b.tecnicosAsignados.length > 0) tecB = b.tecnicosAsignados.map(safeResolveTecnicoNombre).filter(Boolean).join(', ');
+      else if (b.tecnico) tecB = safeResolveTecnicoNombre(b.tecnico);
+      valA = tecA.toLowerCase();
+      valB = tecB.toLowerCase();
+      if (valA < valB) return currentOrdSortDir === 'asc' ? -1 : 1;
+      if (valA > valB) return currentOrdSortDir === 'asc' ? 1 : -1;
+      return 0;
+    } else if (currentOrdSortCol === 'reciente') {
+      const dateA = new Date(a.fecha).getTime() || 0;
+      const dateB = new Date(b.fecha).getTime() || 0;
+      return currentOrdSortDir === 'asc' ? dateA - dateB : dateB - dateA;
+    } else {
+      valA = valA.toString().toLowerCase();
+      valB = valB.toString().toLowerCase();
+      if (valA < valB) return currentOrdSortDir === 'asc' ? -1 : 1;
+      if (valA > valB) return currentOrdSortDir === 'asc' ? 1 : -1;
+      return 0;
+    }
+  });
 
-  // Actualizar iconos de ordenamiento
+  // Actualizar iconos de ordenamiento en cabeceras de tabla
   ['id', 'cliente', 'ubicacion', 'modelo', 'tecnico', 'tipo', 'estado', 'fecha'].forEach(col => {
     const icon = document.getElementById('sort-icon-ord-' + col);
     if (icon) {
-      const isCurrent = currentOrdSortCol === col;
+      const isCurrent = currentOrdSortCol === col || (currentOrdSortCol === 'folio' && col === 'id');
       const iconName = isCurrent ? (currentOrdSortDir === 'asc' ? 'arrow-up' : 'arrow-down') : 'arrow-up-down';
       const color = isCurrent ? 'var(--accent)' : 'var(--text-muted)';
       icon.outerHTML = `<i id="sort-icon-ord-${col}" data-lucide="${iconName}" style="width:14px;height:14px;vertical-align:middle;margin-left:4px;color:${color};"></i>`;
     }
   });
+
+  if (isServiciosView) {
+    if (typeof actualizarUIOrdenSupervisorFilter === 'function') actualizarUIOrdenSupervisorFilter();
+    else if (typeof window !== 'undefined' && window.actualizarUIOrdenSupervisorFilter) window.actualizarUIOrdenSupervisorFilter();
+
+    if (typeof actualizarUIOrdenTipoFilter === 'function') actualizarUIOrdenTipoFilter();
+    else if (typeof window !== 'undefined' && window.actualizarUIOrdenTipoFilter) window.actualizarUIOrdenTipoFilter();
+
+    if (typeof actualizarUIOrdenAntiguedadFilter === 'function') actualizarUIOrdenAntiguedadFilter();
+    else if (typeof window !== 'undefined' && window.actualizarUIOrdenAntiguedadFilter) window.actualizarUIOrdenAntiguedadFilter();
+
+    if (typeof actualizarUIOrdenSortMenu === 'function') actualizarUIOrdenSortMenu();
+    else if (typeof window !== 'undefined' && window.actualizarUIOrdenSortMenu) window.actualizarUIOrdenSortMenu();
+  }
 
   if (isServiciosView && typeof window !== 'undefined') {
     window._currentOrdenesFiltradas = filtradas;
@@ -834,6 +1404,10 @@ if (typeof window !== 'undefined') {
     filtroTicketsV2,
     currentOrdSortCol,
     currentOrdSortDir,
+    ordenAntiguedadModo,
+    ordenAntiguedadRango,
+    ordenTipoFiltro,
+    ordenSupervisorFiltro,
     setFiltroEstadoServicios,
     setFiltroEstadoServiciosChip,
     setFiltroTicketsV2,
@@ -844,12 +1418,31 @@ if (typeof window !== 'undefined') {
     exportarOrdenesAExcel,
     cargarMasOrdenes,
     mostrarTodasLasOrdenes,
-    resetOrdenPageLimit
+    resetOrdenPageLimit,
+    toggleOrdenTipoFilterMenu,
+    setOrdenTipoFilter,
+    actualizarUIOrdenTipoFilter,
+    toggleOrdenSupervisorFilterMenu,
+    setOrdenSupervisorFilter,
+    actualizarUIOrdenSupervisorFilter,
+    toggleOrdenAntiguedadFilterMenu,
+    cambiarModoOrdenAntiguedad,
+    setOrdenAntiguedadRango,
+    setOrdenAntiguedadFilter,
+    actualizarUIOrdenAntiguedadFilter,
+    toggleOrdenSortMenu,
+    setOrdenSortDirection,
+    seleccionarColumnaOrdenServicio,
+    actualizarUIOrdenSortMenu
   };
   window.filtroEstadoServicios = filtroEstadoServicios;
   window.filtroTicketsV2 = filtroTicketsV2;
   window.currentOrdSortCol = currentOrdSortCol;
   window.currentOrdSortDir = currentOrdSortDir;
+  window.ordenAntiguedadModo = ordenAntiguedadModo;
+  window.ordenAntiguedadRango = ordenAntiguedadRango;
+  window.ordenTipoFiltro = ordenTipoFiltro;
+  window.ordenSupervisorFiltro = ordenSupervisorFiltro;
   window.setFiltroEstadoServicios = setFiltroEstadoServicios;
   window.setFiltroEstadoServiciosChip = setFiltroEstadoServiciosChip;
   window.toggleSortOrdenes = toggleSortOrdenes;
@@ -861,6 +1454,21 @@ if (typeof window !== 'undefined') {
   window.mostrarTodasLasOrdenes = mostrarTodasLasOrdenes;
   window.resetOrdenPageLimit = resetOrdenPageLimit;
   window.safeGetFilteredOrders = safeGetFilteredOrders;
+  window.toggleOrdenTipoFilterMenu = toggleOrdenTipoFilterMenu;
+  window.setOrdenTipoFilter = setOrdenTipoFilter;
+  window.actualizarUIOrdenTipoFilter = actualizarUIOrdenTipoFilter;
+  window.toggleOrdenSupervisorFilterMenu = toggleOrdenSupervisorFilterMenu;
+  window.setOrdenSupervisorFilter = setOrdenSupervisorFilter;
+  window.actualizarUIOrdenSupervisorFilter = actualizarUIOrdenSupervisorFilter;
+  window.toggleOrdenAntiguedadFilterMenu = toggleOrdenAntiguedadFilterMenu;
+  window.cambiarModoOrdenAntiguedad = cambiarModoOrdenAntiguedad;
+  window.setOrdenAntiguedadRango = setOrdenAntiguedadRango;
+  window.setOrdenAntiguedadFilter = setOrdenAntiguedadFilter;
+  window.actualizarUIOrdenAntiguedadFilter = actualizarUIOrdenAntiguedadFilter;
+  window.toggleOrdenSortMenu = toggleOrdenSortMenu;
+  window.setOrdenSortDirection = setOrdenSortDirection;
+  window.seleccionarColumnaOrdenServicio = seleccionarColumnaOrdenServicio;
+  window.actualizarUIOrdenSortMenu = actualizarUIOrdenSortMenu;
 
   if (typeof global !== 'undefined') {
     global.OrdenesListado = window.OrdenesListado;

@@ -473,6 +473,12 @@ function renderIdeasFallas() {
   const kpiPendientes = document.getElementById('kpi-if-pendientes');
   if (kpiPendientes) kpiPendientes.textContent = pendientesCount;
 
+  const tabBadgeIdeas = document.getElementById('tab-badge-pref-ideas');
+  if (tabBadgeIdeas) {
+    tabBadgeIdeas.textContent = pendientesCount;
+    tabBadgeIdeas.style.display = pendientesCount > 0 ? 'inline-block' : 'none';
+  }
+
   const kpiCompletados = document.getElementById('kpi-if-completados');
   if (kpiCompletados) kpiCompletados.textContent = completadosCount;
 

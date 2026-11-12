@@ -479,6 +479,130 @@ const COTIZADOR_TARIFAS_HOSPEDAJE = {
   6: 4500
 };
 
+const COTIZADOR_DEFAULT_CONFIG = {
+  parametros: {
+    cuotaAlimentos: 550,
+    cuotaNocheFuera: 300,
+    factorKm: 11,
+    rendimientoKml: 9,
+    precioCombustible: 30
+  },
+  descuentos: {
+    'Externo': { mo: 0, viaticos: 0, label: 'Externo' },
+    'Externo AAA': { mo: 10, viaticos: 5, label: 'Externo AAA' },
+    'Socio': { mo: 25, viaticos: 10, label: 'Socio' },
+    'Interno': { mo: 35, viaticos: 15, label: 'Interno' }
+  },
+  tarifasCuadrilla: {
+    1: { titulo: '1 Ingeniero', externo: 3690.20, euro: 2398.63, socio: 2767.65 },
+    2: { titulo: 'Ingeniero + Auxiliar', externo: 6642.35, euro: 4317.53, socio: 4981.76 },
+    3: { titulo: 'Ingeniero + 2 Auxiliares', externo: 9594.52, euro: 6236.44, socio: 7195.89 },
+    4: { titulo: 'Ingeniero + 3 Auxiliares', externo: 12546.68, euro: 8155.34, socio: 9410.01 },
+    5: { titulo: 'Ingeniero + 4 Auxiliares', externo: 15498.84, euro: 10074.25, socio: 11624.13 },
+    6: { titulo: 'Ingeniero + 5 Auxiliares', externo: 18451.00, euro: 11993.15, socio: 13838.25 }
+  },
+  tarifasHospedaje: {
+    1: 1000,
+    2: 1500,
+    3: 2500,
+    4: 3000,
+    5: 4000,
+    6: 4500
+  }
+};
+
+const COTIZADOR_PARAMETROS = { ...COTIZADOR_DEFAULT_CONFIG.parametros };
+
+function aplicarConfigCotizador(cfg) {
+  if (!cfg || typeof cfg !== 'object') return;
+  if (cfg.parametros && typeof cfg.parametros === 'object') {
+    if (cfg.parametros.cuotaAlimentos !== undefined && !isNaN(Number(cfg.parametros.cuotaAlimentos))) {
+      COTIZADOR_PARAMETROS.cuotaAlimentos = Number(cfg.parametros.cuotaAlimentos);
+    }
+    if (cfg.parametros.cuotaNocheFuera !== undefined && !isNaN(Number(cfg.parametros.cuotaNocheFuera))) {
+      COTIZADOR_PARAMETROS.cuotaNocheFuera = Number(cfg.parametros.cuotaNocheFuera);
+    }
+    if (cfg.parametros.factorKm !== undefined && !isNaN(Number(cfg.parametros.factorKm))) {
+      COTIZADOR_PARAMETROS.factorKm = Number(cfg.parametros.factorKm);
+    }
+    if (cfg.parametros.rendimientoKml !== undefined && !isNaN(Number(cfg.parametros.rendimientoKml))) {
+      COTIZADOR_PARAMETROS.rendimientoKml = Number(cfg.parametros.rendimientoKml);
+    }
+    if (cfg.parametros.precioCombustible !== undefined && !isNaN(Number(cfg.parametros.precioCombustible))) {
+      COTIZADOR_PARAMETROS.precioCombustible = Number(cfg.parametros.precioCombustible);
+    }
+  }
+  if (cfg.descuentos && typeof cfg.descuentos === 'object') {
+    for (const k in cfg.descuentos) {
+      if (COTIZADOR_DESCUENTOS_CLIENTE[k]) {
+        if (cfg.descuentos[k].mo !== undefined) COTIZADOR_DESCUENTOS_CLIENTE[k].mo = Number(cfg.descuentos[k].mo);
+        if (cfg.descuentos[k].viaticos !== undefined) COTIZADOR_DESCUENTOS_CLIENTE[k].viaticos = Number(cfg.descuentos[k].viaticos);
+        if (cfg.descuentos[k].label) COTIZADOR_DESCUENTOS_CLIENTE[k].label = cfg.descuentos[k].label;
+      } else {
+        COTIZADOR_DESCUENTOS_CLIENTE[k] = { ...cfg.descuentos[k] };
+      }
+    }
+  }
+  if (cfg.tarifasCuadrilla && typeof cfg.tarifasCuadrilla === 'object') {
+    for (const k in cfg.tarifasCuadrilla) {
+      const item = cfg.tarifasCuadrilla[k];
+      if (item) {
+        if (!COTIZADOR_TARIFAS_CUADRILLA[k]) COTIZADOR_TARIFAS_CUADRILLA[k] = {};
+        if (item.titulo) COTIZADOR_TARIFAS_CUADRILLA[k].titulo = item.titulo;
+        if (item.externo !== undefined) COTIZADOR_TARIFAS_CUADRILLA[k].externo = Number(item.externo);
+        if (item.euro !== undefined) COTIZADOR_TARIFAS_CUADRILLA[k].euro = Number(item.euro);
+        if (item.socio !== undefined) COTIZADOR_TARIFAS_CUADRILLA[k].socio = Number(item.socio);
+      }
+    }
+  }
+  if (cfg.tarifasHospedaje && typeof cfg.tarifasHospedaje === 'object') {
+    for (const k in cfg.tarifasHospedaje) {
+      COTIZADOR_TARIFAS_HOSPEDAJE[k] = Number(cfg.tarifasHospedaje[k]);
+    }
+  }
+
+  // Recalcular en caliente cualquier cotización que esté abierta en pantalla
+  if (typeof window !== 'undefined' && window._tempCotizaciones && typeof window.recalcularCotizacionTicket === 'function') {
+    for (const tId in window._tempCotizaciones) {
+      try {
+        window.recalcularCotizacionTicket(tId);
+      } catch (eRecalc) {}
+    }
+  }
+}
+
+function inicializarConfigCotizador() {
+  try {
+    let saved = null;
+    if (typeof localStorage !== 'undefined') {
+      const rawCot = localStorage.getItem('eurorep_cotizador_config');
+      if (rawCot) saved = JSON.parse(rawCot);
+      if (!saved) {
+        const rawCfg = localStorage.getItem('eurorep_config');
+        if (rawCfg) {
+          const parsed = JSON.parse(rawCfg);
+          if (parsed && parsed.cotizador) saved = parsed.cotizador;
+        }
+      }
+    }
+    if (saved) {
+      aplicarConfigCotizador(saved);
+    }
+  } catch (e) {
+    console.warn('[Cotizador] Error inicializando configuración personalizada:', e);
+  }
+}
+inicializarConfigCotizador();
+
+function obtenerConfigCotizadorActual() {
+  return {
+    parametros: { ...COTIZADOR_PARAMETROS },
+    descuentos: JSON.parse(JSON.stringify(COTIZADOR_DESCUENTOS_CLIENTE)),
+    tarifasCuadrilla: JSON.parse(JSON.stringify(COTIZADOR_TARIFAS_CUADRILLA)),
+    tarifasHospedaje: { ...COTIZADOR_TARIFAS_HOSPEDAJE }
+  };
+}
+
 function renderCotizadorInternoTicketHtml(t) {
   const isSuperadmin = safeEsUsuarioSuperadmin();
   const isStaffAdmin = isSuperadmin || (typeof currentSession !== 'undefined' && currentSession && ['superadmin', 'admin', 'supervisor'].includes(String(currentSession.viewMode || currentSession.realRol || currentSession.rol || '').toLowerCase().trim()));
@@ -496,6 +620,8 @@ function renderCotizadorInternoTicketHtml(t) {
     if (t.cotizacionInterna && Array.isArray(t.cotizacionInterna.items)) {
       window._tempCotizaciones[t.id] = JSON.parse(JSON.stringify(t.cotizacionInterna));
       window._tempCotizaciones[t.id].guardada = true;
+      window._tempCotizaciones[t.id].guardadaAntes = true;
+      window._tempCotizaciones[t.id].modoEdicion = false;
     } else {
       window._tempCotizaciones[t.id] = {
         linea: 'CON',
@@ -509,15 +635,15 @@ function renderCotizadorInternoTicketHtml(t) {
           destino: t.ubicacion || t.obra || '',
           km: 0,
           idaYVueltaKm: true,
-          factorKm: 11,
+          factorKm: COTIZADOR_PARAMETROS.factorKm !== undefined ? COTIZADOR_PARAMETROS.factorKm : 11,
           casetasMonto: 0,
           idaYVueltaCasetas: true,
           diasAlimentos: 1,
           nochesHospedaje: 1,
           precioHospedajeManual: 0,
           nochesPorFuera: 0,
-          rendimientoKml: 9,
-          precioCombustible: 30,
+          rendimientoKml: COTIZADOR_PARAMETROS.rendimientoKml !== undefined ? COTIZADOR_PARAMETROS.rendimientoKml : 9,
+          precioCombustible: COTIZADOR_PARAMETROS.precioCombustible !== undefined ? COTIZADOR_PARAMETROS.precioCombustible : 30,
           mostrarAsistente: false
         },
         items: [],
@@ -529,7 +655,9 @@ function renderCotizadorInternoTicketHtml(t) {
         iva: 0,
         total: 0,
         claraTotal: 0,
-        guardada: false
+        guardada: false,
+        guardadaAntes: false,
+        modoEdicion: true
       };
     }
   }
@@ -537,6 +665,15 @@ function renderCotizadorInternoTicketHtml(t) {
   const draft = window._tempCotizaciones[t.id];
   if (!draft.linea) draft.linea = 'CON';
   if (!draft.tipoCliente) draft.tipoCliente = 'Externo AAA';
+  if (draft.guardadaAntes === undefined) {
+    draft.guardadaAntes = Boolean(t.cotizacionInterna && Array.isArray(t.cotizacionInterna.items));
+  }
+  if (draft.modoEdicion === undefined) {
+    draft.modoEdicion = !draft.guardada;
+  }
+  const isSavedMode = Boolean(draft.guardada && !draft.modoEdicion);
+  const isColapsado = Boolean(draft.colapsado);
+
   if (!draft.asistente || typeof draft.asistente !== 'object') {
     draft.asistente = {
       diasProyecto: 1,
@@ -547,15 +684,15 @@ function renderCotizadorInternoTicketHtml(t) {
       destino: t.ubicacion || t.obra || '',
       km: 0,
       idaYVueltaKm: true,
-      factorKm: 11,
+      factorKm: COTIZADOR_PARAMETROS.factorKm !== undefined ? COTIZADOR_PARAMETROS.factorKm : 11,
       casetasMonto: 0,
       idaYVueltaCasetas: true,
       diasAlimentos: 1,
       nochesHospedaje: 1,
       precioHospedajeManual: 0,
       nochesPorFuera: 0,
-      rendimientoKml: 9,
-      precioCombustible: 30,
+      rendimientoKml: COTIZADOR_PARAMETROS.rendimientoKml !== undefined ? COTIZADOR_PARAMETROS.rendimientoKml : 9,
+      precioCombustible: COTIZADOR_PARAMETROS.precioCombustible !== undefined ? COTIZADOR_PARAMETROS.precioCombustible : 30,
       mostrarAsistente: false
     };
   }
@@ -566,208 +703,341 @@ function renderCotizadorInternoTicketHtml(t) {
   const asis = draft.asistente;
   const descPolicy = COTIZADOR_DESCUENTOS_CLIENTE[draft.tipoCliente] || COTIZADOR_DESCUENTOS_CLIENTE['Externo AAA'];
   const countPiezas = (t.refaccionesSeleccionadas && Array.isArray(t.refaccionesSeleccionadas)) ? t.refaccionesSeleccionadas.length : 0;
+  const lineaObj = COTIZADOR_LINEAS.find(l => l.id === (draft.linea || 'CON')) || { nombre: draft.linea || 'CON' };
+  const nombreLinea = lineaObj.nombre || draft.linea;
+
+  const fechaGuardadoIso = (t.cotizacionInterna && t.cotizacionInterna.fechaActualizacion) || draft.fechaActualizacion;
+  const usuarioGuardado = (t.cotizacionInterna && t.cotizacionInterna.modificadoPor) || draft.modificadoPor || '';
+  let fechaGuardadoTexto = '';
+  if (fechaGuardadoIso) {
+    const fStr = (typeof window !== 'undefined' && typeof window.formatFechaHoraAmigable === 'function')
+      ? window.formatFechaHoraAmigable(fechaGuardadoIso)
+      : fechaGuardadoIso;
+    fechaGuardadoTexto = `· Guardada el ${fStr}${usuarioGuardado ? ` por ${usuarioGuardado}` : ''}`;
+  }
+
+  const sumTotalCosto = draft.sumTotalCosto || (Array.isArray(draft.items) ? draft.items.reduce((acc, it) => acc + (Number(it.totalCosto) || 0), 0) : 0);
+  const margenMonto = (draft.subtotal || 0) - sumTotalCosto;
+  const margenPct = draft.subtotal > 0 ? (margenMonto / draft.subtotal * 100) : 0;
 
   return `
-    <datalist id="list-sugerencias-servicios">
-      <option value="Instalación de refacciones en Camión Revolvedor"></option>
-      <option value="Mano de obra correctiva"></option>
-      <option value="Mano de obra preventiva"></option>
-      <option value="Diagnóstico técnico en sitio"></option>
-      <option value="Puesta en marcha y calibración"></option>
-      <option value="Servicio especializado hidroneumático"></option>
-    </datalist>
-    <datalist id="list-sugerencias-viaticos">
-      <option value="Kilometraje de traslado"></option>
-      <option value="Casetas de autopista"></option>
-      <option value="Viáticos de alimentos"></option>
-      <option value="Hospedaje de técnicos"></option>
-      <option value="Noches por fuera"></option>
-    </datalist>
+    <div id="cotizador-wrapper-${t.id}" class="cotizador-wrapper-root">
+      <datalist id="list-sugerencias-servicios">
+        <option value="Instalación de refacciones en Camión Revolvedor"></option>
+        <option value="Mano de obra correctiva"></option>
+        <option value="Mano de obra preventiva"></option>
+        <option value="Diagnóstico técnico en sitio"></option>
+        <option value="Puesta en marcha y calibración"></option>
+        <option value="Servicio especializado hidroneumático"></option>
+      </datalist>
+      <datalist id="list-sugerencias-viaticos">
+        <option value="Kilometraje de traslado"></option>
+        <option value="Casetas de autopista"></option>
+        <option value="Viáticos de alimentos"></option>
+        <option value="Hospedaje de técnicos"></option>
+        <option value="Noches por fuera"></option>
+      </datalist>
 
-    <div class="detalle-section" id="section-cotizador-interno-${t.id}" style="background: var(--bg-hover); padding: 1.1rem; border-radius: 8px; display: flex; flex-direction: column; gap: 0.85rem; border: 1px solid rgba(232, 130, 12, 0.35); box-shadow: var(--shadow-sm); margin-top: 0.5rem; margin-bottom: 1rem;">
-      
-      <!-- HEADER -->
-      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.65rem;">
-        <div style="display: flex; align-items: center; gap: 0.5rem;">
-          <div style="width: 32px; height: 32px; border-radius: 6px; background: rgba(232, 130, 12, 0.15); color: var(--accent); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-            <i data-lucide="calculator" style="width: 17px; height: 17px;"></i>
-          </div>
-          <div>
-            <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              <span>Cotizador Interno</span>
-              <span style="font-size: 0.65rem; background: rgba(232, 130, 12, 0.12); color: var(--accent); border: 1px solid rgba(232, 130, 12, 0.3); padding: 2px 6px; border-radius: 4px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 3px;">
-                <i data-lucide="lock" style="width: 10px; height: 10px;"></i> Beta · Privado
+      <div class="detalle-section ${isSavedMode ? 'cotizador-guardado-section' : 'cotizador-edicion-section'}" id="section-cotizador-interno-${t.id}" style="${isSavedMode ? 'background: var(--bg-card); border: 1.5px solid #16a34a; box-shadow: 0 4px 18px rgba(22, 163, 74, 0.12);' : 'background: var(--bg-hover); border: 1px solid rgba(232, 130, 12, 0.35); box-shadow: var(--shadow-sm);'} padding: 1.1rem; border-radius: 8px; display: flex; flex-direction: column; gap: 0.85rem; margin-top: 0.5rem; margin-bottom: 1rem; transition: all 0.25s ease;">
+        
+        <!-- BANNER DE ESTADO SUPERIOR (Diferenciación inmediata de Guardado vs Edición) -->
+        ${isSavedMode ? `
+          <div style="background: linear-gradient(90deg, rgba(22, 163, 74, 0.14) 0%, rgba(22, 163, 74, 0.03) 100%); border-bottom: 1px solid rgba(22, 163, 74, 0.3); padding: 0.55rem 0.85rem; margin: -1.1rem -1.1rem 0.65rem -1.1rem; border-top-left-radius: 7px; border-top-right-radius: 7px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span style="display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: #16a34a; color: #ffffff; flex-shrink: 0; box-shadow: 0 1px 3px rgba(22,163,74,0.3);">
+                <i data-lucide="check" style="width: 14px; height: 14px;"></i>
               </span>
-              <span id="cotizador-badge-saved-${t.id}" style="font-size: 0.65rem; background: ${draft.guardada ? 'rgba(34, 197, 94, 0.12)' : 'rgba(100, 116, 139, 0.1)'}; color: ${draft.guardada ? '#22c55e' : 'var(--text-muted)'}; border: 1px solid ${draft.guardada ? 'rgba(34, 197, 94, 0.3)' : 'var(--border)'}; padding: 2px 6px; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;">
-                <i data-lucide="${draft.guardada ? 'check' : 'clock'}" style="width: 10px; height: 10px;"></i> ${draft.guardada ? 'Guardada' : 'Borrador'}
-              </span>
+              <div>
+                <span style="font-weight: 800; font-size: 0.78rem; color: #15803d; text-transform: uppercase; letter-spacing: 0.5px;">Cotización Interna Guardada y Confirmada</span>
+                <span style="font-size: 0.72rem; color: var(--text-muted); margin-left: 6px;">${fechaGuardadoTexto}</span>
+              </div>
             </div>
-            <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">
-              Presupuesto estructurado: Refacciones, Cuadrilla MO, Traslados y Viáticos Clara.
-            </div>
-          </div>
-        </div>
-
-        <!-- Header Right: Quick Total & Toggle -->
-        <div style="display: flex; align-items: center; gap: 0.75rem;">
-          <div style="text-align: right;">
-            <div style="font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Total Cotizado</div>
-            <div id="cotizador-header-total-${t.id}" style="font-weight: 800; font-size: 1.1rem; color: var(--accent);">
-              ${formatMoney(draft.total || 0)}
-            </div>
-          </div>
-          <button type="button" onclick="window.toggleCotizadorInterno('${t.id}')" class="btn-secondary" style="padding: 0.3rem 0.6rem; font-size: 0.75rem; border: 1px solid var(--border); background: var(--bg-card); cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;" title="Mostrar / Ocultar Cotizador">
-            <span id="cotizador-toggle-text-${t.id}">Contraer</span>
-            <i data-lucide="chevron-up" id="cotizador-toggle-icon-${t.id}" style="width: 14px; height: 14px;"></i>
-          </button>
-        </div>
-      </div>
-
-      <!-- BODY CONTAINER (Collapsible) -->
-      <div id="cotizador-body-container-${t.id}" style="display: flex; flex-direction: column; gap: 0.75rem;">
-
-        <!-- BARRA DE PARÁMETROS GLOBALES (Paso 1 y 2) -->
-        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; background: var(--bg-card); border: 1px solid var(--border); padding: 0.55rem 0.85rem; border-radius: 6px;">
-          <div style="display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
-            <!-- Paso 1: Línea -->
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
-              <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Línea:</span>
-              <select 
-                id="cot-param-linea-${t.id}"
-                onchange="window.actualizarParametroCotizadorTicket('${t.id}', 'global', 'linea', this.value)"
-                style="padding: 0.28rem 0.45rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-hover); color: var(--text-primary); font-size: 0.78rem; font-weight: 600;"
-              >
-                ${COTIZADOR_LINEAS.map(l => `<option value="${l.id}" ${draft.linea === l.id ? 'selected' : ''}>${l.nombre}</option>`).join('')}
-              </select>
-            </div>
-
-            <!-- Paso 2: Tipo de Cliente -->
-            <div style="display: flex; align-items: center; gap: 0.35rem;">
-              <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Tipo de Cliente:</span>
-              <select 
-                id="cot-param-tipo-cliente-${t.id}"
-                onchange="window.actualizarParametroCotizadorTicket('${t.id}', 'global', 'tipoCliente', this.value)"
-                style="padding: 0.28rem 0.45rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-hover); color: var(--text-primary); font-size: 0.78rem; font-weight: 600;"
-              >
-                <option value="Externo" ${draft.tipoCliente === 'Externo' ? 'selected' : ''}>Externo (Sin desc.)</option>
-                <option value="Externo AAA" ${draft.tipoCliente === 'Externo AAA' ? 'selected' : ''}>Externo AAA (10% MO / 5% Viát.)</option>
-                <option value="Socio" ${draft.tipoCliente === 'Socio' ? 'selected' : ''}>Socio (25% MO / 10% Viát.)</option>
-                <option value="Interno" ${draft.tipoCliente === 'Interno' ? 'selected' : ''}>Interno (35% MO / 15% Viát.)</option>
-              </select>
-            </div>
-
-            <!-- Badge Descuento -->
-            <div id="cot-badge-desc-${t.id}" style="font-size: 0.72rem; background: rgba(37, 99, 235, 0.08); color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.2); padding: 3px 8px; border-radius: 4px;">
-              Desc. Política: MO: <strong>${descPolicy.mo}%</strong> | Viáticos: <strong>${descPolicy.viaticos}%</strong>
-            </div>
-          </div>
-
-          <!-- Botón abrir Asistente Lateral (Drawer) -->
-          <button 
-            type="button" 
-            onclick="window.toggleAsistenteCotizadorTicket('${t.id}')"
-            class="btn-primary" 
-            style="padding: 0.35rem 0.85rem; font-size: 0.78rem; font-weight: 700; background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); border-color: #2563eb; color: #ffffff; cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; box-shadow: var(--shadow-sm);"
-            title="Abrir panel lateral para calcular cuadrilla, traslados y viáticos"
-          >
-            <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i>
-            <span>🪄 Asistente Cuadrilla y Viáticos</span>
-          </button>
-        </div>
-
-        <!-- TOOLBAR DE BOTONES RÁPIDOS -->
-        <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; background: var(--bg-card); border: 1px solid var(--border); padding: 0.45rem 0.65rem; border-radius: 6px;">
-          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-            <span style="font-size: 0.74rem; font-weight: 600; color: var(--text-secondary); margin-right: 0.25rem;">Concepto manual:</span>
-            <button type="button" class="btn-secondary" onclick="window.agregarItemCotizacionTicket('${t.id}', 'refaccion')" style="padding: 0.28rem 0.6rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; background: rgba(232, 130, 12, 0.08); border: 1px solid rgba(232, 130, 12, 0.25); color: var(--accent);">
-              <i data-lucide="package" style="width: 13px; height: 13px;"></i> + Refacción
-            </button>
-            <button type="button" class="btn-secondary" onclick="window.agregarItemCotizacionTicket('${t.id}', 'servicio')" style="padding: 0.28rem 0.6rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.25); color: #2563eb;">
-              <i data-lucide="wrench" style="width: 13px; height: 13px;"></i> + Servicio / MO
-            </button>
-            <button type="button" class="btn-secondary" onclick="window.agregarItemCotizacionTicket('${t.id}', 'viaticos')" style="padding: 0.28rem 0.6rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); color: #10b981;">
-              <i data-lucide="map-pin" style="width: 13px; height: 13px;"></i> + Viáticos / KM
-            </button>
-            ${countPiezas > 0 ? `
-              <button type="button" class="btn-secondary" onclick="window.importarRefaccionesEnCotizacionTicket('${t.id}')" style="padding: 0.28rem 0.65rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary);" title="Copiar refacciones solicitadas en el ticket">
-                <i data-lucide="download" style="width: 13px; height: 13px; color: var(--accent);"></i> Cargar Refacciones (${countPiezas})
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <button type="button" class="btn-primary" onclick="window.activarEdicionCotizacionTicket('${t.id}')" style="padding: 0.3rem 0.8rem; font-size: 0.74rem; font-weight: 700; background: #2563eb; border-color: #2563eb; color: #ffffff; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; box-shadow: var(--shadow-sm);">
+                <i data-lucide="edit-3" style="width: 12px; height: 12px;"></i> Modificar Cotización
               </button>
-            ` : ''}
+            </div>
           </div>
-
-          <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
-            <button type="button" class="btn-primary" onclick="window.copiarTablaCotizacionExcel('${t.id}')" style="padding: 0.32rem 0.75rem; font-size: 0.76rem; font-weight: 700; background: #16a34a; border-color: #16a34a; color: #ffffff; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.12);" title="Copiar tabla completa formateada para pegar en Excel o Sheets con Ctrl+V">
-              <i data-lucide="clipboard-copy" style="width: 14px; height: 14px;"></i> 📋 Copiar para Excel
-            </button>
-            <button type="button" class="btn-secondary" onclick="window.descargarCsvCotizacionExcel('${t.id}')" style="padding: 0.32rem 0.65rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); cursor: pointer;" title="Descargar archivo CSV compatible con Excel">
-              <i data-lucide="download" style="width: 13px; height: 13px;"></i> CSV
-            </button>
-            <button type="button" class="btn-secondary" onclick="window.mostrarModalVistaExcel('${t.id}')" style="padding: 0.32rem 0.65rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); cursor: pointer;" title="Ver tabla en texto plano para copiar manualmente">
-              <i data-lucide="eye" style="width: 13px; height: 13px;"></i> Vista Texto
+        ` : (draft.guardadaAntes ? `
+          <div style="background: rgba(232, 130, 12, 0.08); border-bottom: 1px solid rgba(232, 130, 12, 0.25); padding: 0.5rem 0.85rem; margin: -1.1rem -1.1rem 0.65rem -1.1rem; border-top-left-radius: 7px; border-top-right-radius: 7px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+            <div style="display: flex; align-items: center; gap: 6px;">
+              <i data-lucide="edit-3" style="width: 14px; height: 14px; color: var(--accent);"></i>
+              <span style="font-weight: 700; font-size: 0.76rem; color: var(--accent); text-transform: uppercase;">Modo Edición · Modificando conceptos y montos</span>
+            </div>
+            <button type="button" class="btn-secondary" onclick="window.cancelarEdicionCotizacionTicket('${t.id}')" style="padding: 0.22rem 0.55rem; font-size: 0.72rem; border-radius: 4px; cursor: pointer;">
+              Descartar cambios
             </button>
           </div>
-        </div>
+        ` : '')}
 
-        <!-- TABLA DE PARTIDAS -->
-        <div id="cotizador-table-wrapper-${t.id}" style="overflow-x: auto; background: var(--bg-card); border-radius: 6px; border: 1px solid var(--border);">
-          ${renderTablaCotizacionTicket(t.id)}
-        </div>
-
-        <!-- TOTALES Y DESGLOSE FINANCIERO -->
-        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.35rem;">
-          <div style="font-size: 0.72rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px;">
-            <span id="cot-margen-estimado-${t.id}" style="background: rgba(0,0,0,0.04); border: 1px solid var(--border); padding: 3px 8px; border-radius: 4px; font-weight: 600;">
-              Margen est.: Calculado al guardar
-            </span>
-          </div>
-
-          <div style="display: flex; gap: 0.5rem; align-items: stretch; flex-wrap: wrap;">
-            <!-- Subtotal Lista -->
-            <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 105px;">
-              <span style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Subtotal Lista</span>
-              <span id="cotizador-val-subtotal-lista-${t.id}" style="font-weight: 700; font-size: 0.88rem; color: var(--text-secondary);">${formatMoney(draft.subtotalLista || draft.subtotal || 0)}</span>
-            </div>
-            <!-- Descuentos -->
-            <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 105px;">
-              <span style="font-size: 0.65rem; color: #ef4444; text-transform: uppercase; font-weight: 600;">Descuentos</span>
-              <span id="cotizador-val-descuento-${t.id}" style="font-weight: 700; font-size: 0.88rem; color: #ef4444;">-${formatMoney(draft.descuentoTotal || 0)}</span>
-            </div>
-            <!-- Subtotal Neto -->
-            <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 110px;">
-              <span style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Subtotal Neto</span>
-              <span id="cotizador-val-subtotal-${t.id}" style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary);">${formatMoney(draft.subtotal || 0)}</span>
-            </div>
-            <!-- IVA 16% -->
-            <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 120px;">
-              <label style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; display: flex; align-items: center; gap: 4px; cursor: pointer; margin: 0;">
-                <input type="checkbox" id="cotizador-chk-iva-${t.id}" ${draft.incluirIva !== false ? 'checked' : ''} onchange="window.toggleIvaCotizacionTicket('${t.id}', this.checked)" style="margin: 0; cursor: pointer;" />
-                IVA (16%)
-              </label>
-              <span id="cotizador-val-iva-${t.id}" style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary);">${formatMoney(draft.iva || 0)}</span>
-            </div>
-            <!-- Total Cotizado -->
-            <div style="background: linear-gradient(135deg, rgba(232, 130, 12, 0.12) 0%, rgba(232, 130, 12, 0.03) 100%); border: 1px solid rgba(232, 130, 12, 0.35); border-radius: 6px; padding: 0.4rem 0.95rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 140px;">
-              <span style="font-size: 0.66rem; color: var(--accent); text-transform: uppercase; font-weight: 700; letter-spacing: 0.5px;">Total Cotizado</span>
-              <span id="cotizador-val-total-${t.id}" style="font-weight: 800; font-size: 1.15rem; color: var(--accent);">${formatMoney(draft.total || 0)}</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- FOOTER ACTIONS -->
-        <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); padding-top: 0.65rem; margin-top: 0.25rem; flex-wrap: wrap; gap: 0.5rem;">
-          <button type="button" class="btn-secondary" onclick="window.limpiarCotizacionInternaTicket('${t.id}')" style="padding: 0.35rem 0.75rem; font-size: 0.76rem; color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.25); background: rgba(239, 68, 68, 0.05); cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;">
-            <i data-lucide="trash-2" style="width: 13px; height: 13px;"></i> Limpiar
-          </button>
-          
+        <!-- HEADER -->
+        <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; border-bottom: 1px solid var(--border); padding-bottom: 0.65rem;">
           <div style="display: flex; align-items: center; gap: 0.5rem;">
-            <button type="button" class="btn-primary" id="btn-guardar-cot-interna-${t.id}" onclick="window.guardarCotizacionInternaTicket('${t.id}')" style="background: var(--green); border-color: var(--green); padding: 0.45rem 1.15rem; font-size: 0.82rem; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 6px;">
-              <i data-lucide="save" style="width: 15px; height: 15px;"></i> Guardar Cotización Interna
+            <div style="width: 34px; height: 34px; border-radius: 7px; background: ${isSavedMode ? 'rgba(22, 163, 74, 0.15)' : 'rgba(232, 130, 12, 0.15)'}; color: ${isSavedMode ? '#16a34a' : 'var(--accent)'}; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+              <i data-lucide="${isSavedMode ? 'shield-check' : 'calculator'}" style="width: 18px; height: 18px;"></i>
+            </div>
+            <div>
+              <div style="font-weight: 700; font-size: 0.95rem; color: var(--text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <span>Cotizador Interno</span>
+                <span style="font-size: 0.65rem; background: rgba(232, 130, 12, 0.12); color: var(--accent); border: 1px solid rgba(232, 130, 12, 0.3); padding: 2px 6px; border-radius: 4px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.5px; display: inline-flex; align-items: center; gap: 3px;">
+                  <i data-lucide="lock" style="width: 10px; height: 10px;"></i> Beta · Privado
+                </span>
+                <span id="cotizador-badge-saved-${t.id}" style="font-size: 0.65rem; background: ${isSavedMode ? 'rgba(34, 197, 94, 0.15)' : 'rgba(232, 130, 12, 0.12)'}; color: ${isSavedMode ? '#16a34a' : 'var(--accent)'}; border: 1px solid ${isSavedMode ? 'rgba(34, 197, 94, 0.35)' : 'rgba(232, 130, 12, 0.3)'}; padding: 2px 7px; border-radius: 4px; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;">
+                  <i data-lucide="${isSavedMode ? 'check-circle' : 'edit-3'}" style="width: 10px; height: 10px;"></i> ${isSavedMode ? 'Guardada' : 'Modo Edición'}
+                </span>
+              </div>
+              <div style="font-size: 0.74rem; color: var(--text-muted); margin-top: 2px;">
+                Presupuesto estructurado: Refacciones, Cuadrilla MO, Traslados y Viáticos Clara.
+              </div>
+            </div>
+          </div>
+
+          <!-- Header Right: Quick Total & Toggle -->
+          <div style="display: flex; align-items: center; gap: 0.75rem;">
+            <div style="text-align: right;">
+              <div style="font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Total Cotizado</div>
+              <div id="cotizador-header-total-${t.id}" style="font-weight: 800; font-size: 1.15rem; color: ${isSavedMode ? '#16a34a' : 'var(--accent)'};">
+                ${formatMoney(draft.total || 0)}
+              </div>
+            </div>
+            <button type="button" onclick="window.toggleCotizadorInterno('${t.id}')" class="btn-secondary" style="padding: 0.3rem 0.6rem; font-size: 0.75rem; border: 1px solid var(--border); background: var(--bg-card); cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;" title="Mostrar / Ocultar Cotizador">
+              <span id="cotizador-toggle-text-${t.id}">${isColapsado ? 'Mostrar' : 'Contraer'}</span>
+              <i data-lucide="${isColapsado ? 'chevron-down' : 'chevron-up'}" id="cotizador-toggle-icon-${t.id}" style="width: 14px; height: 14px;"></i>
             </button>
           </div>
         </div>
 
+        <!-- BODY CONTAINER (Collapsible) -->
+        <div id="cotizador-body-container-${t.id}" style="display: ${isColapsado ? 'none' : 'flex'}; flex-direction: column; gap: 0.75rem;">
+
+          <!-- BARRA DE PARÁMETROS GLOBALES (Paso 1 y 2) -->
+          ${isSavedMode ? `
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; background: var(--bg-hover); border: 1px solid var(--border); padding: 0.55rem 0.85rem; border-radius: 6px;">
+              <div style="display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
+                <div style="display: flex; align-items: center; gap: 0.35rem; font-size: 0.78rem;">
+                  <span style="font-size: 0.7rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Línea:</span>
+                  <span style="font-weight: 700; color: var(--text-primary); background: var(--bg-card); padding: 2px 8px; border-radius: 4px; border: 1px solid var(--border);">${nombreLinea}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 0.35rem; font-size: 0.78rem;">
+                  <span style="font-size: 0.7rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Tipo de Cliente:</span>
+                  <span style="font-weight: 700; color: var(--text-primary); background: var(--bg-card); padding: 2px 8px; border-radius: 4px; border: 1px solid var(--border);">${draft.tipoCliente}</span>
+                </div>
+                <div id="cot-badge-desc-${t.id}" style="font-size: 0.72rem; background: rgba(37, 99, 235, 0.08); color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.2); padding: 3px 8px; border-radius: 4px;">
+                  Desc. Política: MO: <strong>${descPolicy.mo}%</strong> | Viáticos: <strong>${descPolicy.viaticos}%</strong>
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <button 
+                  type="button" 
+                  onclick="window.toggleAsistenteCotizadorTicket('${t.id}')"
+                  class="btn-secondary" 
+                  style="padding: 0.32rem 0.75rem; font-size: 0.74rem; font-weight: 600; display: inline-flex; align-items: center; gap: 5px;"
+                  title="Ver desglose del asistente de viáticos"
+                >
+                  <i data-lucide="sparkles" style="width: 13px; height: 13px; color: #2563eb;"></i>
+                  <span>Detalles Asistente</span>
+                </button>
+                <button 
+                  type="button" 
+                  onclick="window.activarEdicionCotizacionTicket('${t.id}')"
+                  class="btn-secondary" 
+                  style="padding: 0.32rem 0.75rem; font-size: 0.74rem; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; color: #2563eb; border-color: rgba(37, 99, 235, 0.3);"
+                  title="Modificar línea o tipo de cliente"
+                >
+                  <i data-lucide="edit-3" style="width: 13px; height: 13px;"></i>
+                  <span>Cambiar Parámetros</span>
+                </button>
+              </div>
+            </div>
+          ` : `
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.65rem; background: var(--bg-card); border: 1px solid var(--border); padding: 0.55rem 0.85rem; border-radius: 6px;">
+              <div style="display: flex; align-items: center; gap: 0.85rem; flex-wrap: wrap;">
+                <!-- Paso 1: Línea -->
+                <div style="display: flex; align-items: center; gap: 0.35rem;">
+                  <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Línea:</span>
+                  <select 
+                    id="cot-param-linea-${t.id}"
+                    onchange="window.actualizarParametroCotizadorTicket('${t.id}', 'global', 'linea', this.value)"
+                    style="padding: 0.28rem 0.45rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-hover); color: var(--text-primary); font-size: 0.78rem; font-weight: 600;"
+                  >
+                    ${COTIZADOR_LINEAS.map(l => `<option value="${l.id}" ${draft.linea === l.id ? 'selected' : ''}>${l.nombre}</option>`).join('')}
+                  </select>
+                </div>
+
+                <!-- Paso 2: Tipo de Cliente -->
+                <div style="display: flex; align-items: center; gap: 0.35rem;">
+                  <span style="font-size: 0.72rem; font-weight: 700; color: var(--text-muted); text-transform: uppercase;">Tipo de Cliente:</span>
+                  <select 
+                    id="cot-param-tipo-cliente-${t.id}"
+                    onchange="window.actualizarParametroCotizadorTicket('${t.id}', 'global', 'tipoCliente', this.value)"
+                    style="padding: 0.28rem 0.45rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-hover); color: var(--text-primary); font-size: 0.78rem; font-weight: 600;"
+                  >
+                    <option value="Externo" ${draft.tipoCliente === 'Externo' ? 'selected' : ''}>Externo (Sin desc.)</option>
+                    <option value="Externo AAA" ${draft.tipoCliente === 'Externo AAA' ? 'selected' : ''}>Externo AAA (10% MO / 5% Viát.)</option>
+                    <option value="Socio" ${draft.tipoCliente === 'Socio' ? 'selected' : ''}>Socio (25% MO / 10% Viát.)</option>
+                    <option value="Interno" ${draft.tipoCliente === 'Interno' ? 'selected' : ''}>Interno (35% MO / 15% Viát.)</option>
+                  </select>
+                </div>
+
+                <!-- Badge Descuento -->
+                <div id="cot-badge-desc-${t.id}" style="font-size: 0.72rem; background: rgba(37, 99, 235, 0.08); color: #2563eb; border: 1px solid rgba(37, 99, 235, 0.2); padding: 3px 8px; border-radius: 4px;">
+                  Desc. Política: MO: <strong>${descPolicy.mo}%</strong> | Viáticos: <strong>${descPolicy.viaticos}%</strong>
+                </div>
+              </div>
+
+              <!-- Botón abrir Asistente Lateral (Drawer) -->
+              <button 
+                type="button" 
+                onclick="window.toggleAsistenteCotizadorTicket('${t.id}')"
+                class="btn-primary" 
+                style="padding: 0.35rem 0.85rem; font-size: 0.78rem; font-weight: 700; background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); border-color: #2563eb; color: #ffffff; cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; gap: 6px; box-shadow: var(--shadow-sm);"
+                title="Abrir panel lateral para calcular cuadrilla, traslados y viáticos"
+              >
+                <i data-lucide="sparkles" style="width: 14px; height: 14px;"></i>
+                <span>🪄 Asistente Cuadrilla y Viáticos</span>
+              </button>
+            </div>
+          `}
+
+          <!-- TOOLBAR DE BOTONES RÁPIDOS -->
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem; background: var(--bg-card); border: 1px solid var(--border); padding: 0.45rem 0.65rem; border-radius: 6px;">
+            ${isSavedMode ? `
+              <div style="display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap;">
+                <button type="button" class="btn-primary" onclick="window.activarEdicionCotizacionTicket('${t.id}')" style="padding: 0.32rem 0.85rem; font-size: 0.76rem; font-weight: 700; background: #2563eb; border-color: #2563eb; color: #ffffff; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; box-shadow: var(--shadow-sm);">
+                  <i data-lucide="edit-3" style="width: 13px; height: 13px;"></i> ✏️ Modificar Partidas
+                </button>
+                <span style="font-size: 0.73rem; color: var(--text-muted); display: inline-flex; align-items: center; gap: 4px;">
+                  <i data-lucide="lock" style="width: 12px; height: 12px; color: #16a34a;"></i> Partidas protegidas en modo formal
+                </span>
+              </div>
+            ` : `
+              <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+                <span style="font-size: 0.74rem; font-weight: 600; color: var(--text-secondary); margin-right: 0.25rem;">Concepto manual:</span>
+                <button type="button" class="btn-secondary" onclick="window.agregarItemCotizacionTicket('${t.id}', 'refaccion')" style="padding: 0.28rem 0.6rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; background: rgba(232, 130, 12, 0.08); border: 1px solid rgba(232, 130, 12, 0.25); color: var(--accent);">
+                  <i data-lucide="package" style="width: 13px; height: 13px;"></i> + Refacción
+                </button>
+                <button type="button" class="btn-secondary" onclick="window.agregarItemCotizacionTicket('${t.id}', 'servicio')" style="padding: 0.28rem 0.6rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.25); color: #2563eb;">
+                  <i data-lucide="wrench" style="width: 13px; height: 13px;"></i> + Servicio / MO
+                </button>
+                <button type="button" class="btn-secondary" onclick="window.agregarItemCotizacionTicket('${t.id}', 'viaticos')" style="padding: 0.28rem 0.6rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); color: #10b981;">
+                  <i data-lucide="map-pin" style="width: 13px; height: 13px;"></i> + Viáticos / KM
+                </button>
+                ${countPiezas > 0 ? `
+                  <button type="button" class="btn-secondary" onclick="window.importarRefaccionesEnCotizacionTicket('${t.id}')" style="padding: 0.28rem 0.65rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary);" title="Copiar refacciones solicitadas en el ticket">
+                    <i data-lucide="download" style="width: 13px; height: 13px; color: var(--accent);"></i> Cargar Refacciones (${countPiezas})
+                  </button>
+                ` : ''}
+              </div>
+            `}
+
+            <div style="display: flex; align-items: center; gap: 0.4rem; flex-wrap: wrap;">
+              <button type="button" class="btn-primary" onclick="window.copiarTablaCotizacionExcel('${t.id}')" style="padding: 0.32rem 0.75rem; font-size: 0.76rem; font-weight: 700; background: #16a34a; border-color: #16a34a; color: #ffffff; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.12);" title="Copiar tabla completa formateada para pegar en Excel o Sheets con Ctrl+V">
+                <i data-lucide="clipboard-copy" style="width: 14px; height: 14px;"></i> 📋 Copiar para Excel
+              </button>
+              <button type="button" class="btn-secondary" onclick="window.descargarCsvCotizacionExcel('${t.id}')" style="padding: 0.32rem 0.65rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); cursor: pointer;" title="Descargar archivo CSV compatible con Excel">
+                <i data-lucide="download" style="width: 13px; height: 13px;"></i> CSV
+              </button>
+              <button type="button" class="btn-secondary" onclick="window.mostrarModalVistaExcel('${t.id}')" style="padding: 0.32rem 0.65rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); cursor: pointer;" title="Ver tabla en texto plano para copiar manualmente">
+                <i data-lucide="eye" style="width: 13px; height: 13px;"></i> Vista Texto
+              </button>
+            </div>
+          </div>
+
+          <!-- TABLA DE PARTIDAS -->
+          <div id="cotizador-table-wrapper-${t.id}" style="overflow-x: auto; background: var(--bg-card); border-radius: 6px; border: 1px solid var(--border);">
+            ${renderTablaCotizacionTicket(t.id)}
+          </div>
+
+          <!-- TOTALES Y DESGLOSE FINANCIERO -->
+          <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-top: 0.35rem;">
+            <div style="font-size: 0.72rem; color: var(--text-muted); display: flex; align-items: center; gap: 8px;">
+              <span id="cot-margen-estimado-${t.id}" style="${isSavedMode ? 'background: rgba(22, 163, 74, 0.08); border: 1px solid rgba(22, 163, 74, 0.25); color: #15803d;' : 'background: rgba(0,0,0,0.04); border: 1px solid var(--border);'} padding: 3px 8px; border-radius: 4px; font-weight: 700;">
+                Margen Bruto: <strong>${formatMoney(margenMonto)} (${margenPct.toFixed(1)}%)</strong>
+              </span>
+            </div>
+
+            <div style="display: flex; gap: 0.5rem; align-items: stretch; flex-wrap: wrap;">
+              <!-- Subtotal Lista -->
+              <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 105px;">
+                <span style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Subtotal Lista</span>
+                <span id="cotizador-val-subtotal-lista-${t.id}" style="font-weight: 700; font-size: 0.88rem; color: var(--text-secondary);">${formatMoney(draft.subtotalLista || draft.subtotal || 0)}</span>
+              </div>
+              <!-- Descuentos -->
+              <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 105px;">
+                <span style="font-size: 0.65rem; color: #ef4444; text-transform: uppercase; font-weight: 600;">Descuentos</span>
+                <span id="cotizador-val-descuento-${t.id}" style="font-weight: 700; font-size: 0.88rem; color: #ef4444;">-${formatMoney(draft.descuentoTotal || 0)}</span>
+              </div>
+              <!-- Subtotal Neto -->
+              <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 110px;">
+                <span style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Subtotal Neto</span>
+                <span id="cotizador-val-subtotal-${t.id}" style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary);">${formatMoney(draft.subtotal || 0)}</span>
+              </div>
+              <!-- IVA 16% -->
+              <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; padding: 0.4rem 0.75rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 120px;">
+                ${isSavedMode ? `
+                  <span style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">IVA (16%)</span>
+                ` : `
+                  <label style="font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; display: flex; align-items: center; gap: 4px; cursor: pointer; margin: 0;">
+                    <input type="checkbox" id="cotizador-chk-iva-${t.id}" ${draft.incluirIva !== false ? 'checked' : ''} onchange="window.toggleIvaCotizacionTicket('${t.id}', this.checked)" style="margin: 0; cursor: pointer;" />
+                    IVA (16%)
+                  </label>
+                `}
+                <span id="cotizador-val-iva-${t.id}" style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary);">${formatMoney(draft.iva || 0)}</span>
+              </div>
+              <!-- Total Cotizado -->
+              <div style="${isSavedMode ? 'background: linear-gradient(135deg, rgba(22, 163, 74, 0.12) 0%, rgba(22, 163, 74, 0.03) 100%); border: 1.5px solid rgba(22, 163, 74, 0.45); box-shadow: 0 2px 8px rgba(22, 163, 74, 0.1);' : 'background: linear-gradient(135deg, rgba(232, 130, 12, 0.12) 0%, rgba(232, 130, 12, 0.03) 100%); border: 1px solid rgba(232, 130, 12, 0.35);'} border-radius: 6px; padding: 0.45rem 1rem; display: flex; flex-direction: column; align-items: flex-end; min-width: 145px;">
+                <span style="font-size: 0.66rem; color: ${isSavedMode ? '#15803d' : 'var(--accent)'}; text-transform: uppercase; font-weight: 800; letter-spacing: 0.5px; display: flex; align-items: center; gap: 4px;">
+                  ${isSavedMode ? '<i data-lucide="check-circle" style="width: 11px; height: 11px;"></i>' : ''} Total Cotizado
+                </span>
+                <span id="cotizador-val-total-${t.id}" style="font-weight: 800; font-size: 1.2rem; color: ${isSavedMode ? '#16a34a' : 'var(--accent)'};">${formatMoney(draft.total || 0)}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- FOOTER ACTIONS -->
+          ${isSavedMode ? `
+            <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); padding-top: 0.65rem; margin-top: 0.25rem; flex-wrap: wrap; gap: 0.5rem;">
+              <div style="display: flex; align-items: center; gap: 0.6rem;">
+                <span style="display: inline-flex; align-items: center; gap: 6px; color: #16a34a; font-weight: 700; font-size: 0.8rem; background: rgba(22, 163, 74, 0.08); padding: 4px 10px; border-radius: 5px; border: 1px solid rgba(22, 163, 74, 0.25);">
+                  <i data-lucide="shield-check" style="width: 15px; height: 15px;"></i> Cotización guardada en el ticket
+                </span>
+                <button type="button" class="btn-secondary" onclick="window.limpiarCotizacionInternaTicket('${t.id}')" style="padding: 0.3rem 0.65rem; font-size: 0.74rem; color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.25); background: transparent; cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;" title="Eliminar cotización interna">
+                  <i data-lucide="trash-2" style="width: 12px; height: 12px;"></i> Descartar
+                </button>
+              </div>
+              
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <button type="button" class="btn-secondary" onclick="window.copiarTablaCotizacionExcel('${t.id}')" style="padding: 0.42rem 0.85rem; font-size: 0.78rem; font-weight: 600; display: inline-flex; align-items: center; gap: 5px;">
+                  <i data-lucide="clipboard-copy" style="width: 14px; height: 14px;"></i> Copiar para Excel
+                </button>
+                <button type="button" class="btn-primary" onclick="window.activarEdicionCotizacionTicket('${t.id}')" style="background: #2563eb; border-color: #2563eb; color: #ffffff; padding: 0.45rem 1.15rem; font-size: 0.82rem; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 6px; box-shadow: var(--shadow-sm);">
+                  <i data-lucide="edit-3" style="width: 15px; height: 15px;"></i> Modificar Cotización
+                </button>
+              </div>
+            </div>
+          ` : `
+            <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border); padding-top: 0.65rem; margin-top: 0.25rem; flex-wrap: wrap; gap: 0.5rem;">
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <button type="button" class="btn-secondary" onclick="window.limpiarCotizacionInternaTicket('${t.id}')" style="padding: 0.35rem 0.75rem; font-size: 0.76rem; color: #ef4444; border: 1px solid rgba(239, 68, 68, 0.25); background: rgba(239, 68, 68, 0.05); cursor: pointer; border-radius: 6px; display: inline-flex; align-items: center; gap: 4px;">
+                  <i data-lucide="trash-2" style="width: 13px; height: 13px;"></i> Limpiar
+                </button>
+                ${draft.guardadaAntes ? `
+                  <button type="button" class="btn-secondary" onclick="window.cancelarEdicionCotizacionTicket('${t.id}')" style="padding: 0.35rem 0.75rem; font-size: 0.76rem; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">
+                    Cancelar
+                  </button>
+                ` : ''}
+              </div>
+              
+              <div style="display: flex; align-items: center; gap: 0.5rem;">
+                <button type="button" class="btn-primary" id="btn-guardar-cot-interna-${t.id}" onclick="window.guardarCotizacionInternaTicket('${t.id}')" style="background: var(--green); border-color: var(--green); padding: 0.48rem 1.25rem; font-size: 0.84rem; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 6px; box-shadow: 0 2px 6px rgba(22, 163, 74, 0.25);">
+                  <i data-lucide="save" style="width: 16px; height: 16px;"></i> Guardar Cotización Interna
+                </button>
+              </div>
+            </div>
+          `}
+
+        </div>
       </div>
-    </div>
 
     <!-- BACKDROP Y DRAWER LATERAL: ASISTENTE CUADRILLA, TRASLADOS Y VIÁTICOS -->
     <div id="cotizador-drawer-backdrop-${t.id}" class="cotizador-drawer-backdrop" onclick="window.toggleAsistenteCotizadorTicket('${t.id}')"></div>
@@ -884,12 +1154,14 @@ function renderCotizadorInternoTicketHtml(t) {
               />
             </div>
             <div style="flex: 1;">
-              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600;">Factor $/KM</label>
+              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600;" title="Precio de venta unitario facturado al cliente en SAP partida ZFAC10">
+                Factor $/KM <span style="font-size: 0.60rem; color: #2563eb; font-weight: 700;">(Cobro Cliente)</span>
+              </label>
               <input 
                 type="number" 
                 min="1" 
                 step="0.5" 
-                value="${asis.factorKm || 11}" 
+                value="${asis.factorKm !== undefined ? asis.factorKm : (COTIZADOR_PARAMETROS.factorKm || 11)}" 
                 style="width: 100%; padding: 0.25rem 0.4rem; font-size: 0.76rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
                 oninput="window.actualizarParametroCotizadorTicket('${t.id}', 'asistente', 'factorKm', this.value)"
               />
@@ -903,6 +1175,46 @@ function renderCotizadorInternoTicketHtml(t) {
                 style="margin: 0; cursor: pointer;"
               />
               <label for="cot-asis-idavuelta-km-${t.id}" style="font-size: 0.68rem; color: var(--text-muted); cursor: pointer; white-space: nowrap;">Ida y vta (x2)</label>
+            </div>
+          </div>
+          <div style="font-size: 0.63rem; color: var(--text-muted); margin-top: -2px;">
+            ℹ️ Venta Cliente (ZFAC10): <span id="cot-asis-subtotal-km-preview-${t.id}"><strong>${(asis.km || 0) * (asis.idaYVueltaKm !== false ? 2 : 1)} KM</strong> × <strong>$${asis.factorKm !== undefined ? asis.factorKm : (COTIZADOR_PARAMETROS.factorKm || 11)}</strong> = <strong style="color: #2563eb;">${formatMoney(((asis.km || 0) * (asis.idaYVueltaKm !== false ? 2 : 1)) * (parseFloat(asis.factorKm !== undefined ? asis.factorKm : COTIZADOR_PARAMETROS.factorKm) || 11))}</strong></span>
+          </div>
+
+          <!-- Estimación de Gasolina para Clara -->
+          <div style="padding: 0.4rem 0.5rem; background: rgba(34, 197, 94, 0.07); border: 1px dashed rgba(34, 197, 94, 0.35); border-radius: 5px; margin-top: 0.15rem;">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.25rem;">
+              <span style="font-size: 0.68rem; font-weight: 700; color: #16a34a; display: flex; align-items: center; gap: 4px;">
+                <i data-lucide="fuel" style="width: 12px; height: 12px;"></i> Gasolina Tarjeta Clara (Fondeo Técnico)
+              </span>
+              <span style="font-size: 0.61rem; color: var(--text-muted);">Gasto operativo</span>
+            </div>
+            <div style="display: flex; gap: 0.45rem;">
+              <div style="flex: 1;">
+                <label style="font-size: 0.63rem; color: var(--text-muted); font-weight: 600;">Rendimiento (KM/L)</label>
+                <input 
+                  type="number" 
+                  min="1" 
+                  step="0.5" 
+                  value="${asis.rendimientoKml !== undefined ? asis.rendimientoKml : (COTIZADOR_PARAMETROS.rendimientoKml || 9)}" 
+                  style="width: 100%; padding: 0.2rem 0.35rem; font-size: 0.74rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
+                  oninput="window.actualizarParametroCotizadorTicket('${t.id}', 'asistente', 'rendimientoKml', this.value)"
+                />
+              </div>
+              <div style="flex: 1;">
+                <label style="font-size: 0.63rem; color: var(--text-muted); font-weight: 600;">Precio Gasolina ($/L)</label>
+                <input 
+                  type="number" 
+                  min="1" 
+                  step="0.5" 
+                  value="${asis.precioCombustible !== undefined ? asis.precioCombustible : (COTIZADOR_PARAMETROS.precioCombustible || 30)}" 
+                  style="width: 100%; padding: 0.2rem 0.35rem; font-size: 0.74rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
+                  oninput="window.actualizarParametroCotizadorTicket('${t.id}', 'asistente', 'precioCombustible', this.value)"
+                />
+              </div>
+            </div>
+            <div style="font-size: 0.64rem; color: var(--text-secondary); margin-top: 0.25rem;">
+              Fórmula Clara: <span id="cot-clara-gas-formula-${t.id}"><strong>${(asis.km || 0) * (asis.idaYVueltaKm !== false ? 2 : 1)} KM</strong> ÷ <strong>${asis.rendimientoKml !== undefined ? asis.rendimientoKml : (COTIZADOR_PARAMETROS.rendimientoKml || 9)} km/L</strong> × <strong>$${asis.precioCombustible !== undefined ? asis.precioCombustible : (COTIZADOR_PARAMETROS.precioCombustible || 30)}/L</strong> = <strong style="color: #16a34a;">${formatMoney(draft.claraCombustible || 0)}</strong></span>
             </div>
           </div>
           <div style="display: flex; gap: 0.45rem; align-items: flex-end;">
@@ -936,66 +1248,89 @@ function renderCotizadorInternoTicketHtml(t) {
           <div style="font-size: 0.75rem; font-weight: 700; color: #8b5cf6; display: flex; align-items: center; gap: 4px; border-bottom: 1px solid rgba(139, 92, 246, 0.15); padding-bottom: 0.35rem;">
             <i data-lucide="hotel" style="width: 13px; height: 13px;"></i> Paso 5 · Viáticos Campo (ZFAC05)
           </div>
-          <div style="display: flex; gap: 0.45rem;">
-            <div style="flex: 1;">
-              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600;">Días Alimentos ($550 pp)</label>
+          <div style="display: flex; gap: 0.5rem; align-items: flex-end;">
+            <div style="flex: 1; min-width: 0;">
+              <label id="cot-asis-label-alimentos-${t.id}" style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Días Alimentos ($${COTIZADOR_PARAMETROS.cuotaAlimentos || 550} por persona/día)">
+                Días Alimentos ($${COTIZADOR_PARAMETROS.cuotaAlimentos || 550} pp)
+              </label>
               <input 
                 type="number" 
                 min="0" 
+                id="cot-asis-dias-alimentos-${t.id}"
                 value="${asis.diasAlimentos !== undefined ? asis.diasAlimentos : 1}" 
-                style="width: 100%; padding: 0.25rem 0.4rem; font-size: 0.76rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
+                style="width: 100%; padding: 0.28rem 0.45rem; font-size: 0.78rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
                 oninput="window.actualizarParametroCotizadorTicket('${t.id}', 'asistente', 'diasAlimentos', this.value)"
               />
             </div>
-            <div style="flex: 1;">
-              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600;">Noches Hospedaje</label>
+            <div style="flex: 1; min-width: 0;">
+              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Noches Hospedaje">
+                Noches Hospedaje
+              </label>
               <input 
                 type="number" 
                 min="0" 
+                id="cot-asis-noches-hospedaje-${t.id}"
                 value="${asis.nochesHospedaje !== undefined ? asis.nochesHospedaje : 1}" 
-                style="width: 100%; padding: 0.25rem 0.4rem; font-size: 0.76rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
+                style="width: 100%; padding: 0.28rem 0.45rem; font-size: 0.78rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
                 oninput="window.actualizarParametroCotizadorTicket('${t.id}', 'asistente', 'nochesHospedaje', this.value)"
               />
             </div>
           </div>
-          <div style="display: flex; gap: 0.45rem;">
-            <div style="flex: 1;">
-              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600;">Hospedaje Tarifa/Noche ($)</label>
+          <div style="display: flex; gap: 0.5rem; align-items: flex-end;">
+            <div style="flex: 1; min-width: 0;">
+              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Hospedaje Tarifa/Noche ($)">
+                Hospedaje Tarifa/Noche ($)
+              </label>
               <input 
                 type="number" 
                 min="0" 
                 step="100" 
-                value="${asis.precioHospedajeManual || COTIZADOR_TARIFAS_HOSPEDAJE[parseInt(asis.numPersonas, 10) || 2] || 1500}" 
+                id="cot-asis-precio-hospedaje-${t.id}"
+                value="${parseFloat(asis.precioHospedajeManual) > 0 ? asis.precioHospedajeManual : (COTIZADOR_TARIFAS_HOSPEDAJE[parseInt(asis.numPersonas, 10) || 2] || 1500)}" 
                 placeholder="Auto por personas"
-                style="width: 100%; padding: 0.25rem 0.4rem; font-size: 0.76rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
+                style="width: 100%; padding: 0.28rem 0.45rem; font-size: 0.78rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
                 oninput="window.actualizarParametroCotizadorTicket('${t.id}', 'asistente', 'precioHospedajeManual', this.value)"
               />
             </div>
-            <div style="flex: 1;">
-              <label style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600;">Noches Fuera ($300 pp)</label>
+            <div style="flex: 1; min-width: 0;">
+              <label id="cot-asis-label-noches-fuera-${t.id}" style="font-size: 0.68rem; color: var(--text-muted); font-weight: 600; display: block; margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="Noches Fuera ($${COTIZADOR_PARAMETROS.cuotaNocheFuera || 300} por persona)">
+                Noches Fuera ($${COTIZADOR_PARAMETROS.cuotaNocheFuera || 300} pp)
+              </label>
               <input 
                 type="number" 
                 min="0" 
+                id="cot-asis-noches-fuera-${t.id}"
                 value="${asis.nochesPorFuera || 0}" 
-                style="width: 100%; padding: 0.25rem 0.4rem; font-size: 0.76rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
+                style="width: 100%; padding: 0.28rem 0.45rem; font-size: 0.78rem; border-radius: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); box-sizing: border-box;"
                 oninput="window.actualizarParametroCotizadorTicket('${t.id}', 'asistente', 'nochesPorFuera', this.value)"
               />
             </div>
           </div>
-          <div style="font-size: 0.68rem; color: var(--text-muted); line-height: 1.3;">
-            Tarifa ref. hospedaje: 1p: $1k, 2p: $1.5k, 3p: $2.5k, 4p: $3k.
+          <div style="font-size: 0.65rem; color: var(--text-muted); line-height: 1.35; background: rgba(139, 92, 246, 0.05); border: 1px dashed rgba(139, 92, 246, 0.25); border-radius: 5px; padding: 0.4rem 0.55rem; display: flex; flex-direction: column; gap: 2px;">
+            <div id="cot-asis-viaticos-alim-calc-${t.id}">
+              🍽️ Alimentos: <strong>${(asis.diasAlimentos !== undefined ? asis.diasAlimentos : 1)} día(s)</strong> × <strong>${(parseInt(asis.numPersonas, 10) || 2)} pers</strong> × <strong>$${COTIZADOR_PARAMETROS.cuotaAlimentos || 550}</strong> = <strong style="color: #8b5cf6;">${formatMoney(((parseFloat(asis.diasAlimentos) !== undefined ? parseFloat(asis.diasAlimentos) : 1) || 0) * (parseInt(asis.numPersonas, 10) || 2) * (COTIZADOR_PARAMETROS.cuotaAlimentos || 550))}</strong>
+            </div>
+            <div id="cot-asis-viaticos-hosp-calc-${t.id}">
+              🏨 Hospedaje: <strong>${(asis.nochesHospedaje !== undefined ? asis.nochesHospedaje : 1)} noche(s)</strong> × <strong>${formatMoney(parseFloat(asis.precioHospedajeManual) > 0 ? asis.precioHospedajeManual : (COTIZADOR_TARIFAS_HOSPEDAJE[parseInt(asis.numPersonas, 10) || 2] || 1500))}</strong> = <strong style="color: #8b5cf6;">${formatMoney(((parseFloat(asis.nochesHospedaje) !== undefined ? parseFloat(asis.nochesHospedaje) : 1) || 0) * (parseFloat(asis.precioHospedajeManual) > 0 ? parseFloat(asis.precioHospedajeManual) : (COTIZADOR_TARIFAS_HOSPEDAJE[parseInt(asis.numPersonas, 10) || 2] || 1500)))}</strong>
+            </div>
+            <div id="cot-asis-hospedaje-ref-hint-${t.id}" style="color: var(--text-muted); font-size: 0.62rem; margin-top: 1px;">
+              Tarifa ref. (${(parseInt(asis.numPersonas, 10) || 2)}p): <strong>${formatMoney(COTIZADOR_TARIFAS_HOSPEDAJE[parseInt(asis.numPersonas, 10) || 2] || 1500)}</strong> · Ref: ${[1, 2, 3, 4, 5, 6].map(p => `${p}p: $${Math.round((COTIZADOR_TARIFAS_HOSPEDAJE[p] || 1000)/100)/10}k`).join(', ')}
+            </div>
           </div>
         </div>
 
         <!-- BANNER VERDE: SOLICITUD DE FONDEO CLARA (ANTICIPO OPERATIVO) -->
-        <div style="background: linear-gradient(135deg, rgba(34, 197, 94, 0.1) 0%, rgba(16, 185, 129, 0.05) 100%); border: 1px solid rgba(34, 197, 94, 0.35); border-radius: 6px; padding: 0.65rem 0.85rem; display: flex; flex-direction: column; gap: 0.5rem;">
+        <div style="background: linear-gradient(135deg, rgba(34, 197, 94, 0.1) 0%, rgba(16, 185, 129, 0.05) 100%); border: 1px solid rgba(34, 197, 94, 0.35); border-radius: 6px; padding: 0.65rem 0.85rem; display: flex; flex-direction: column; gap: 0.45rem;">
           <div style="display: flex; align-items: center; justify-content: space-between;">
             <div style="display: flex; align-items: center; gap: 0.5rem;">
               <div style="width: 24px; height: 24px; border-radius: 5px; background: rgba(34, 197, 94, 0.2); color: #16a34a; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
                 <i data-lucide="credit-card" style="width: 13px; height: 13px;"></i>
               </div>
-              <div style="font-size: 0.72rem; font-weight: 700; color: #16a34a; text-transform: uppercase; letter-spacing: 0.5px;">
-                Solicitud de Clara (Fondeo Técnico)
+              <div>
+                <div style="font-size: 0.72rem; font-weight: 700; color: #16a34a; text-transform: uppercase; letter-spacing: 0.5px;">
+                  Solicitud de Clara (Fondeo Técnico)
+                </div>
+                <div style="font-size: 0.62rem; color: var(--text-muted);">Gasto operativo a fondear en tarjeta de viáticos del técnico</div>
               </div>
             </div>
             <button 
@@ -1009,13 +1344,22 @@ function renderCotizadorInternoTicketHtml(t) {
             </button>
           </div>
 
-          <div style="font-size: 0.74rem; color: var(--text-secondary); line-height: 1.4;">
-            Gasolina: <strong id="cot-clara-gas-${t.id}">${formatMoney(draft.claraCombustible || 0)}</strong> · 
-            Casetas: <strong id="cot-clara-casetas-${t.id}">${formatMoney(draft.claraCasetas || 0)}</strong> · 
-            Viáticos: <strong id="cot-clara-viaticos-${t.id}">${formatMoney(draft.claraViaticos || (draft.claraHospedaje + draft.claraAlimentos) || 0)}</strong>
+          <div style="display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.73rem; color: var(--text-secondary); background: rgba(255, 255, 255, 0.6); padding: 0.45rem 0.6rem; border-radius: 4px; border: 1px solid rgba(34, 197, 94, 0.2);">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span>⛽ Gasolina: <strong id="cot-clara-gas-${t.id}">${formatMoney(draft.claraCombustible || 0)}</strong></span>
+              <span id="cot-clara-gas-detail-${t.id}" style="font-size: 0.66rem; color: var(--text-muted);">${(asis.km || 0) * (asis.idaYVueltaKm !== false ? 2 : 1)} km ÷ ${asis.rendimientoKml || 9} km/l × $${asis.precioCombustible || 30}/L</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span>🛣️ Casetas: <strong id="cot-clara-casetas-${t.id}">${formatMoney(draft.claraCasetas || 0)}</strong></span>
+              <span id="cot-clara-casetas-detail-${t.id}" style="font-size: 0.66rem; color: var(--text-muted);">${parseFloat(asis.casetasMonto || 0) > 0 ? (asis.idaYVueltaCasetas !== false ? 'Ida y vuelta (x2)' : 'Un sentido') : 'Sin peajes'}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+              <span>🏨 Viáticos: <strong id="cot-clara-viaticos-${t.id}">${formatMoney(draft.claraViaticos || (draft.claraHospedaje + draft.claraAlimentos) || 0)}</strong></span>
+              <span id="cot-clara-viaticos-detail-${t.id}" style="font-size: 0.66rem; color: var(--text-muted);">(Hospedaje: ${formatMoney(draft.claraHospedaje || 0)} + Alimentos: ${formatMoney(draft.claraAlimentos || 0)})</span>
+            </div>
           </div>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(34, 197, 94, 0.2); padding-top: 0.35rem; margin-top: 0.15rem;">
+          <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(34, 197, 94, 0.2); padding-top: 0.35rem; margin-top: 0.1rem;">
             <span style="font-size: 0.68rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600;">Total Fondeo Clara</span>
             <span id="cot-clara-total-${t.id}" style="font-size: 1.05rem; font-weight: 800; color: #16a34a;">${formatMoney(draft.claraTotal || 0)}</span>
           </div>
@@ -1038,6 +1382,7 @@ function renderCotizadorInternoTicketHtml(t) {
         </button>
       </div>
     </div>
+  </div>
   `;
 }
 
@@ -1315,6 +1660,8 @@ function renderTablaCotizacionTicket(ticketId) {
   let sumCanti = 0;
   let sumTotalCosto = 0;
 
+  const isSavedMode = Boolean(draft.guardada && !draft.modoEdicion);
+
   let rowsHtml = '';
   items.forEach((item, index) => {
     const isRef = item.tipo === 'refaccion';
@@ -1339,138 +1686,213 @@ function renderTablaCotizacionTicket(ticketId) {
     sumCanti += cantNum;
     sumTotalCosto += totalCosto;
 
-    rowsHtml += `
-      <tr style="border-bottom: 1px solid var(--border); font-size: 0.82rem; color: var(--text-primary); transition: background 0.15s;">
-        <!-- Clave SAP -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; width: 90px;">
-          <input 
-            type="text" 
-            id="cot-item-code-${ticketId}-${index}"
-            value="${safeCodigo}" 
-            placeholder="ZFAC..."
-            style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-family: var(--font-mono, monospace); font-size: 0.78rem; text-transform: uppercase; font-weight: 700; color: #2563eb; padding: 4px 6px; box-sizing: border-box;"
-            oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'codigo', this.value.toUpperCase());"
-          />
-        </td>
+    if (isSavedMode) {
+      rowsHtml += `
+        <tr style="border-bottom: 1px solid var(--border); font-size: 0.82rem; color: var(--text-primary); transition: background 0.15s;" onmouseover="this.style.background='var(--bg-hover)'" onmouseout="this.style.background='transparent'">
+          <!-- Clave SAP -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; width: 90px;">
+            <span style="font-family: var(--font-mono, monospace); font-weight: 700; color: #2563eb; background: rgba(37, 99, 235, 0.08); border: 1px solid rgba(37, 99, 235, 0.2); padding: 2px 6px; border-radius: 4px; font-size: 0.76rem; letter-spacing: 0.5px;">
+              ${safeCodigo || '—'}
+            </span>
+          </td>
 
-        <!-- Marca -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; width: 85px;">
-          <input 
-            type="text" 
-            value="${safeMarca}" 
-            placeholder="Ref/Marca"
-            style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; color: var(--text-secondary); padding: 4px 6px; box-sizing: border-box;"
-            oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'marca', this.value);"
-          />
-        </td>
+          <!-- Marca -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; width: 85px; color: var(--text-secondary); font-size: 0.8rem;">
+            ${safeMarca || '—'}
+          </td>
 
-        <!-- Descripción / Alcance -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; position: relative;">
-          <input 
-            type="text" 
-            class="input-cot-desc"
-            id="cot-item-desc-${ticketId}-${index}"
-            value="${safeDesc}" 
-            placeholder="${isRef ? 'Buscar o escribir refacción...' : 'Descripción detallada de partida...'}"
-            style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.8rem; color: var(--text-primary); padding: 4px 6px; box-sizing: border-box;"
-            oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'descripcion', this.value); ${isRef ? `window.buscarRefaccionCatalogoCotizador('${ticketId}', ${index}, this.value);` : ''}"
-            onfocus="${isRef ? `window.buscarRefaccionCatalogoCotizador('${ticketId}', ${index}, this.value);` : ''}"
-            autocomplete="off"
-          />
-          ${isRef ? `
-            <div id="cot-dropdown-ref-${ticketId}-${index}" style="display: none; position: absolute; top: calc(100% + 2px); left: 0; right: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow-md); z-index: 99999; max-height: 200px; overflow-y: auto;"></div>
-          ` : ''}
-        </td>
+          <!-- Descripción / Alcance -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle;">
+            <div style="font-weight: 600; color: var(--text-primary); font-size: 0.83rem; line-height: 1.35;">${safeDesc}</div>
+          </td>
 
-        <!-- Unidad -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: center; width: 65px;">
-          <input 
-            type="text" 
-            value="${safeUnidad}" 
-            placeholder="CON"
-            style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; text-align: center; text-transform: uppercase; font-weight: 600; color: var(--text-secondary); padding: 4px 4px; box-sizing: border-box;"
-            oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'unidad', this.value.toUpperCase());"
-          />
-        </td>
+          <!-- Unidad -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: center; width: 65px;">
+            <span style="background: var(--bg-hover); border: 1px solid var(--border); padding: 2px 7px; border-radius: 4px; font-size: 0.72rem; font-weight: 700; color: var(--text-secondary); text-transform: uppercase;">
+              ${safeUnidad}
+            </span>
+          </td>
 
-        <!-- Cantidad -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: center; width: 65px;">
-          <input 
-            type="number" 
-            step="any" 
-            min="0" 
-            value="${cantVal}" 
-            style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.8rem; text-align: center; font-weight: 700; color: var(--text-primary); padding: 4px 4px; box-sizing: border-box;"
-            oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'cantidad', this.value);"
-          />
-        </td>
+          <!-- Cantidad -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: center; width: 65px; font-weight: 700; font-size: 0.84rem; color: var(--text-primary);">
+            ${cantNum.toFixed(2)}
+          </td>
 
-        <!-- P. Unitario -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 95px;">
-          <input 
-            type="number" 
-            step="0.01" 
-            min="0" 
-            id="cot-item-precio-${ticketId}-${index}"
-            value="${precioVal}" 
-            placeholder="0.00"
-            style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.8rem; text-align: right; font-weight: 600; color: var(--text-primary); padding: 4px 6px; box-sizing: border-box;"
-            oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'precioUnitario', this.value);"
-          />
-        </td>
+          <!-- P. Unitario -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: right; width: 95px; font-family: var(--font-mono, monospace); font-size: 0.82rem; color: var(--text-secondary);">
+            ${formatMoney(puNum)}
+          </td>
 
-        <!-- Descuento (%) -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: center; width: 70px;">
-          <div style="display: flex; align-items: center; justify-content: center; gap: 2px;">
+          <!-- Descuento (%) -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: center; width: 70px;">
+            ${descNum > 0 
+              ? `<span style="background: rgba(220, 38, 38, 0.08); color: #dc2626; border: 1px solid rgba(220, 38, 38, 0.2); padding: 2px 5px; border-radius: 4px; font-size: 0.74rem; font-weight: 700;">-${descNum}%</span>` 
+              : `<span style="color: var(--text-muted); font-size: 0.75rem;">0%</span>`}
+          </td>
+
+          <!-- Precio Neto (calculado) -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: right; width: 95px; font-weight: 600; color: var(--text-primary); font-family: var(--font-mono, monospace); font-size: 0.84rem;">
+            <span id="cot-item-precioneto-${ticketId}-${index}">${formatMoney(precioNeto)}</span>
+          </td>
+
+          <!-- Subtotal / Importe (calculado) -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: right; width: 105px; font-weight: 800; color: var(--accent); font-family: var(--font-mono, monospace); font-size: 0.88rem;">
+            <span id="cot-item-subtotal-${ticketId}-${index}">${formatMoney(subtotal)}</span>
+          </td>
+
+          <!-- Costo unit -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: right; width: 90px; font-family: var(--font-mono, monospace); font-size: 0.78rem; color: var(--text-muted);">
+            ${formatMoney(costoNum)}
+          </td>
+
+          <!-- Total costo (calculado) -->
+          <td style="padding: 0.65rem 0.75rem; vertical-align: middle; text-align: right; width: 95px; font-weight: 600; color: var(--text-secondary); font-family: var(--font-mono, monospace); font-size: 0.8rem;">
+            <span id="cot-item-totalcosto-${ticketId}-${index}">${formatMoney(totalCosto)}</span>
+          </td>
+
+          <!-- Editar -->
+          <td style="padding: 0.65rem 0.4rem; vertical-align: middle; text-align: center; width: 36px;">
+            <button type="button" onclick="window.activarEdicionCotizacionTicket('${ticketId}')" class="action-btn" style="color: var(--accent); cursor: pointer; padding: 4px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; background: none; border: none;" title="Modificar cotización">
+              <i data-lucide="edit-2" style="width: 14px; height: 14px;"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    } else {
+      rowsHtml += `
+        <tr style="border-bottom: 1px solid var(--border); font-size: 0.82rem; color: var(--text-primary); transition: background 0.15s;">
+          <!-- Clave SAP -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; width: 90px;">
+            <input 
+              type="text" 
+              id="cot-item-code-${ticketId}-${index}"
+              value="${safeCodigo}" 
+              placeholder="ZFAC..."
+              style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-family: var(--font-mono, monospace); font-size: 0.78rem; text-transform: uppercase; font-weight: 700; color: #2563eb; padding: 4px 6px; box-sizing: border-box;"
+              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'codigo', this.value.toUpperCase());"
+            />
+          </td>
+
+          <!-- Marca -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; width: 85px;">
+            <input 
+              type="text" 
+              value="${safeMarca}" 
+              placeholder="Ref/Marca"
+              style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; color: var(--text-secondary); padding: 4px 6px; box-sizing: border-box;"
+              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'marca', this.value);"
+            />
+          </td>
+
+          <!-- Descripción / Alcance -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; position: relative;">
+            <input 
+              type="text" 
+              class="input-cot-desc"
+              id="cot-item-desc-${ticketId}-${index}"
+              value="${safeDesc}" 
+              placeholder="${isRef ? 'Buscar o escribir refacción...' : 'Descripción detallada de partida...'}"
+              style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.8rem; color: var(--text-primary); padding: 4px 6px; box-sizing: border-box;"
+              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'descripcion', this.value); ${isRef ? `window.buscarRefaccionCatalogoCotizador('${ticketId}', ${index}, this.value);` : ''}"
+              onfocus="${isRef ? `window.buscarRefaccionCatalogoCotizador('${ticketId}', ${index}, this.value);` : ''}"
+              autocomplete="off"
+            />
+            ${isRef ? `
+              <div id="cot-dropdown-ref-${ticketId}-${index}" style="display: none; position: absolute; top: calc(100% + 2px); left: 0; right: 0; background: var(--bg-card); border: 1px solid var(--border); border-radius: 6px; box-shadow: var(--shadow-md); z-index: 99999; max-height: 200px; overflow-y: auto;"></div>
+            ` : ''}
+          </td>
+
+          <!-- Unidad -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: center; width: 65px;">
+            <input 
+              type="text" 
+              id="cot-item-unidad-${ticketId}-${index}"
+              value="${safeUnidad}" 
+              placeholder="${draft.linea || 'CON'}"
+              style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; text-align: center; text-transform: uppercase; font-weight: 600; color: var(--text-secondary); padding: 4px 4px; box-sizing: border-box;"
+              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'unidad', this.value.toUpperCase());"
+            />
+          </td>
+
+          <!-- Cantidad -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: center; width: 65px;">
             <input 
               type="number" 
-              step="0.5" 
+              step="any" 
               min="0" 
-              max="100"
-              value="${descPct}" 
-              style="width: 42px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; text-align: center; font-weight: 600; color: ${descNum > 0 ? '#dc2626' : 'var(--text-secondary)'}; padding: 4px 2px; box-sizing: border-box;"
-              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'descuento', this.value);"
+              value="${cantVal}" 
+              style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.8rem; text-align: center; font-weight: 700; color: var(--text-primary); padding: 4px 4px; box-sizing: border-box;"
+              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'cantidad', this.value);"
             />
-            <span style="font-size: 0.7rem; color: var(--text-muted);">%</span>
-          </div>
-        </td>
+          </td>
 
-        <!-- Precio Neto (calculado) -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 95px; font-weight: 600; color: var(--text-primary); font-family: var(--font-mono, monospace);">
-          <span id="cot-item-precioneto-${ticketId}-${index}">${formatMoney(precioNeto)}</span>
-        </td>
+          <!-- P. Unitario -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 95px;">
+            <input 
+              type="number" 
+              step="0.01" 
+              min="0" 
+              id="cot-item-precio-${ticketId}-${index}"
+              value="${precioVal}" 
+              placeholder="0.00"
+              style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.8rem; text-align: right; font-weight: 600; color: var(--text-primary); padding: 4px 6px; box-sizing: border-box;"
+              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'precioUnitario', this.value);"
+            />
+          </td>
 
-        <!-- Subtotal / Importe (calculado) -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 105px; font-weight: 700; color: var(--accent); font-family: var(--font-mono, monospace);">
-          <span id="cot-item-subtotal-${ticketId}-${index}">${formatMoney(subtotal)}</span>
-        </td>
+          <!-- Descuento (%) -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: center; width: 70px;">
+            <div style="display: flex; align-items: center; justify-content: center; gap: 2px;">
+              <input 
+                type="number" 
+                step="0.5" 
+                min="0" 
+                max="100"
+                value="${descPct}" 
+                style="width: 42px; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; text-align: center; font-weight: 600; color: ${descNum > 0 ? '#dc2626' : 'var(--text-secondary)'}; padding: 4px 2px; box-sizing: border-box;"
+                oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'descuento', this.value);"
+              />
+              <span style="font-size: 0.7rem; color: var(--text-muted);">%</span>
+            </div>
+          </td>
 
-        <!-- Costo unit -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 90px;">
-          <input 
-            type="number" 
-            step="0.01" 
-            min="0" 
-            value="${costoVal}" 
-            placeholder="0.00"
-            style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; text-align: right; color: var(--text-muted); padding: 4px 6px; box-sizing: border-box;"
-            oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'costoUnitario', this.value);"
-          />
-        </td>
+          <!-- Precio Neto (calculado) -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 95px; font-weight: 600; color: var(--text-primary); font-family: var(--font-mono, monospace);">
+            <span id="cot-item-precioneto-${ticketId}-${index}">${formatMoney(precioNeto)}</span>
+          </td>
 
-        <!-- Total costo (calculado) -->
-        <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 95px; font-weight: 600; color: var(--text-secondary); font-family: var(--font-mono, monospace);">
-          <span id="cot-item-totalcosto-${ticketId}-${index}">${formatMoney(totalCosto)}</span>
-        </td>
+          <!-- Subtotal / Importe (calculado) -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 105px; font-weight: 700; color: var(--accent); font-family: var(--font-mono, monospace);">
+            <span id="cot-item-subtotal-${ticketId}-${index}">${formatMoney(subtotal)}</span>
+          </td>
 
-        <!-- Eliminar -->
-        <td style="padding: 0.55rem 0.4rem; vertical-align: middle; text-align: center; width: 36px;">
-          <button type="button" onclick="window.eliminarItemCotizacionTicket('${ticketId}', ${index})" class="action-btn" style="color: var(--red); cursor: pointer; padding: 4px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;" title="Eliminar partida">
-            <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
-          </button>
-        </td>
-      </tr>
-    `;
+          <!-- Costo unit -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 90px;">
+            <input 
+              type="number" 
+              step="0.01" 
+              min="0" 
+              value="${costoVal}" 
+              placeholder="0.00"
+              style="width: 100%; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-hover); font-size: 0.78rem; text-align: right; color: var(--text-muted); padding: 4px 6px; box-sizing: border-box;"
+              oninput="window.actualizarItemCotizacionTicket('${ticketId}', ${index}, 'costoUnitario', this.value);"
+            />
+          </td>
+
+          <!-- Total costo (calculado) -->
+          <td style="padding: 0.55rem 0.65rem; vertical-align: middle; text-align: right; width: 95px; font-weight: 600; color: var(--text-secondary); font-family: var(--font-mono, monospace);">
+            <span id="cot-item-totalcosto-${ticketId}-${index}">${formatMoney(totalCosto)}</span>
+          </td>
+
+          <!-- Eliminar -->
+          <td style="padding: 0.55rem 0.4rem; vertical-align: middle; text-align: center; width: 36px;">
+            <button type="button" onclick="window.eliminarItemCotizacionTicket('${ticketId}', ${index})" class="action-btn" style="color: var(--red); cursor: pointer; padding: 4px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center;" title="Eliminar partida">
+              <i data-lucide="trash-2" style="width: 14px; height: 14px;"></i>
+            </button>
+          </td>
+        </tr>
+      `;
+    }
   });
 
   const kmTotal = (parseFloat(asis.km) || 0) * (asis.idaYVueltaKm !== false ? 2 : 1);
@@ -1683,7 +2105,29 @@ function actualizarParametroCotizadorTicket(ticketId, seccion, campo, valor) {
 
   if (seccion === 'global') {
     draft[campo] = valor;
-    if (campo === 'tipoCliente') {
+
+    if (campo === 'linea') {
+      if (draft.asistente) {
+        draft.asistente.linea = valor;
+      }
+      // Actualizar la unidad en todas las partidas existentes
+      if (draft.items && draft.items.length > 0) {
+        draft.items.forEach(it => {
+          it.unidad = valor;
+        });
+      }
+      // Si el asistente ya generó partidas, regenerarlas automáticamente para actualizar la línea
+      const hasAsisItems = draft.items && draft.items.some(it => it.origen === 'asistente');
+      if (hasAsisItems) {
+        cargarConceptosAsistenteEnCotizacion(ticketId, { silent: true, mantenerAbierto: true });
+      } else if (typeof document !== 'undefined') {
+        const wrapper = document.getElementById(`cotizador-table-wrapper-${ticketId}`);
+        if (wrapper) {
+          wrapper.innerHTML = renderTablaCotizacionTicket(ticketId);
+          if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: wrapper });
+        }
+      }
+    } else if (campo === 'tipoCliente') {
       const policy = COTIZADOR_DESCUENTOS_CLIENTE[valor] || COTIZADOR_DESCUENTOS_CLIENTE['Externo AAA'];
       if (typeof document !== 'undefined') {
         const badgeDescEl = document.getElementById(`cot-badge-desc-${ticketId}`);
@@ -1691,10 +2135,51 @@ function actualizarParametroCotizadorTicket(ticketId, seccion, campo, valor) {
           badgeDescEl.innerHTML = `Desc. Política: MO: <strong>${policy.mo}%</strong> | Viáticos: <strong>${policy.viaticos}%</strong>`;
         }
       }
+
+      // Si el asistente ya generó partidas, recalcularlas con los descuentos de la nueva categoría de cliente
+      const hasAsisItems = draft.items && draft.items.some(it => it.origen === 'asistente');
+      if (hasAsisItems) {
+        cargarConceptosAsistenteEnCotizacion(ticketId, { silent: true, mantenerAbierto: true });
+      } else {
+        if (draft.items && draft.items.length > 0) {
+          draft.items.forEach(it => {
+            if (it.tipo === 'servicio') {
+              it.descuento = policy.mo;
+            } else if (it.tipo === 'viaticos') {
+              it.descuento = policy.viaticos;
+            }
+          });
+        }
+        if (typeof document !== 'undefined') {
+          const wrapper = document.getElementById(`cotizador-table-wrapper-${ticketId}`);
+          if (wrapper) {
+            wrapper.innerHTML = renderTablaCotizacionTicket(ticketId);
+            if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: wrapper });
+          }
+        }
+      }
     }
   } else if (seccion === 'asistente') {
     if (!draft.asistente) draft.asistente = {};
     draft.asistente[campo] = valor;
+
+    if (campo === 'numPersonas') {
+      const nPersonas = parseInt(valor, 10) || 2;
+      const tarifaSugerida = COTIZADOR_TARIFAS_HOSPEDAJE[nPersonas] || 1500;
+      draft.asistente.precioHospedajeManual = tarifaSugerida;
+      if (typeof document !== 'undefined') {
+        const hospInput = document.getElementById(`cot-asis-precio-hospedaje-${ticketId}`);
+        if (hospInput) {
+          hospInput.value = tarifaSugerida;
+        }
+      }
+    }
+
+    // Si ya existen partidas cargadas desde el asistente en la tabla, auto-sincronizarlas en vivo sin cerrar el drawer
+    const hasAsisItems = draft.items && draft.items.some(it => it.origen === 'asistente');
+    if (hasAsisItems) {
+      cargarConceptosAsistenteEnCotizacion(ticketId, { silent: true, mantenerAbierto: true });
+    }
   }
 
   draft.guardada = false;
@@ -1723,7 +2208,9 @@ function toggleAsistenteCotizadorTicket(ticketId) {
   }
 }
 
-function cargarConceptosAsistenteEnCotizacion(ticketId) {
+function cargarConceptosAsistenteEnCotizacion(ticketId, options) {
+  const silent = Boolean(options && options.silent);
+  const mantenerAbierto = Boolean(options && options.mantenerAbierto);
   const draft = window._tempCotizaciones && window._tempCotizaciones[ticketId];
   if (!draft) return;
 
@@ -1819,7 +2306,8 @@ function cargarConceptosAsistenteEnCotizacion(ticketId) {
   // 4. ALIMENTOS (ZFAC05)
   const diasAlim = parseFloat(asis.diasAlimentos) || 0;
   if (diasAlim > 0) {
-    const puAlim = numPers * 550; // $550 por persona/dia
+    const cuotaAlim = COTIZADOR_PARAMETROS.cuotaAlimentos || 550;
+    const puAlim = numPers * cuotaAlim;
     const subLista = diasAlim * puAlim;
     itemsNuevos.push({
       id: 'it-alim-' + Date.now(),
@@ -1827,7 +2315,7 @@ function cargarConceptosAsistenteEnCotizacion(ticketId) {
       tipo: 'viaticos',
       codigo: 'ZFAC05',
       unidad: linea,
-      descripcion: `Viáticos Alimentos (${numPers} persona${numPers > 1 ? 's' : ''} x $550/día)`,
+      descripcion: `Viáticos Alimentos (${numPers} persona${numPers > 1 ? 's' : ''} x $${cuotaAlim}/día)`,
       cantidad: diasAlim,
       precioUnitario: puAlim,
       descuento: descViat,
@@ -1865,7 +2353,8 @@ function cargarConceptosAsistenteEnCotizacion(ticketId) {
   // 6. NOCHES POR FUERA (ZFAC05)
   const nochesFuera = parseFloat(asis.nochesPorFuera) || 0;
   if (nochesFuera > 0) {
-    const puFuera = numPers * 300;
+    const cuotaFuera = COTIZADOR_PARAMETROS.cuotaNocheFuera || 300;
+    const puFuera = numPers * cuotaFuera;
     const subLista = nochesFuera * puFuera;
     itemsNuevos.push({
       id: 'it-fuer-' + Date.now(),
@@ -1873,7 +2362,7 @@ function cargarConceptosAsistenteEnCotizacion(ticketId) {
       tipo: 'viaticos',
       codigo: 'ZFAC05',
       unidad: linea,
-      descripcion: `Noches por fuera (${numPers} pers x $300/noche)`,
+      descripcion: `Noches por fuera (${numPers} pers x $${cuotaFuera}/noche)`,
       cantidad: nochesFuera,
       precioUnitario: puFuera,
       descuento: descViat,
@@ -1895,15 +2384,17 @@ function cargarConceptosAsistenteEnCotizacion(ticketId) {
       if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: wrapper });
     }
 
-    const drawer = document.getElementById(`cotizador-drawer-${ticketId}`);
-    const backdrop = document.getElementById(`cotizador-drawer-backdrop-${ticketId}`);
-    if (drawer && drawer.classList.contains('open')) {
-      drawer.classList.remove('open');
-      if (backdrop) backdrop.classList.remove('open');
+    if (!mantenerAbierto) {
+      const drawer = document.getElementById(`cotizador-drawer-${ticketId}`);
+      const backdrop = document.getElementById(`cotizador-drawer-backdrop-${ticketId}`);
+      if (drawer && drawer.classList.contains('open')) {
+        drawer.classList.remove('open');
+        if (backdrop) backdrop.classList.remove('open');
+      }
     }
   }
 
-  if (typeof mostrarNotificacion === 'function') {
+  if (!silent && typeof mostrarNotificacion === 'function') {
     mostrarNotificacion(`Se cargaron las partidas calculadas con descuentos de ${descPolicy.label}.`, 'success');
   }
 }
@@ -1973,7 +2464,9 @@ function agregarItemCotizacionTicket(ticketId, tipo = 'refaccion') {
   if (tipo === 'servicio') {
     defCodigo = 'ZFAC02';
     defDesc = 'Mano de obra técnica';
-    defPrecio = 3690.20;
+    defPrecio = (COTIZADOR_TARIFAS_CUADRILLA && COTIZADOR_TARIFAS_CUADRILLA[1] && COTIZADOR_TARIFAS_CUADRILLA[1].externo !== undefined)
+      ? Number(COTIZADOR_TARIFAS_CUADRILLA[1].externo)
+      : 3690.20;
     defDescPct = descPolicy.mo || 0;
   } else if (tipo === 'viaticos') {
     defCodigo = 'ZFAC10';
@@ -2218,8 +2711,8 @@ function recalcularCotizacionTicket(ticketId) {
   const asis = draft.asistente || {};
   const km = parseFloat(asis.km) || 0;
   const kmTotal = km * (asis.idaYVueltaKm !== false ? 2 : 1);
-  const rend = parseFloat(asis.rendimientoKml) || 9;
-  const precioGas = parseFloat(asis.precioCombustible) || 30;
+  const rend = parseFloat(asis.rendimientoKml) || COTIZADOR_PARAMETROS.rendimientoKml || 9;
+  const precioGas = parseFloat(asis.precioCombustible) || COTIZADOR_PARAMETROS.precioCombustible || 30;
   const combustibleClara = (kmTotal > 0 && rend > 0) ? Math.round(((kmTotal / rend) * precioGas) * 100) / 100 : 0;
 
   const casetas = parseFloat(asis.casetasMonto || asis.casetas) || 0;
@@ -2233,10 +2726,12 @@ function recalcularCotizacionTicket(ticketId) {
   const hospedajeClara = noches * precioHospNoche;
 
   const diasAlim = parseFloat(asis.diasAlimentos) || 0;
-  const alimentosClara = diasAlim * numPers * 550;
+  const cuotaAlim = COTIZADOR_PARAMETROS.cuotaAlimentos || 550;
+  const alimentosClara = diasAlim * numPers * cuotaAlim;
 
   const nochesFuera = parseFloat(asis.nochesPorFuera) || 0;
-  const nochesFueraClara = nochesFuera * numPers * 300;
+  const cuotaFuera = COTIZADOR_PARAMETROS.cuotaNocheFuera || 300;
+  const nochesFueraClara = nochesFuera * numPers * cuotaFuera;
 
   draft.claraCombustible = combustibleClara;
   draft.claraCasetas = casetasClara;
@@ -2293,6 +2788,54 @@ function recalcularCotizacionTicket(ticketId) {
 
     const claraViaticosEl = document.getElementById(`cot-clara-viaticos-${ticketId}`);
     if (claraViaticosEl) claraViaticosEl.textContent = formatMoney(hospedajeClara + alimentosClara + nochesFueraClara);
+
+    const kmPrevEl = document.getElementById(`cot-asis-subtotal-km-preview-${ticketId}`);
+    if (kmPrevEl) {
+      const factorKmVal = parseFloat(asis.factorKm) || 11;
+      kmPrevEl.innerHTML = `<strong>${kmTotal} KM</strong> × <strong>$${factorKmVal}</strong> = <strong style="color: #2563eb;">${formatMoney(kmTotal * factorKmVal)}</strong>`;
+    }
+
+    const claraGasFormulaEl = document.getElementById(`cot-clara-gas-formula-${ticketId}`);
+    if (claraGasFormulaEl) {
+      claraGasFormulaEl.innerHTML = `<strong>${kmTotal} KM</strong> ÷ <strong>${rend} km/L</strong> × <strong>$${precioGas}/L</strong> = <strong style="color: #16a34a;">${formatMoney(combustibleClara)}</strong>`;
+    }
+
+    const claraGasDetailEl = document.getElementById(`cot-clara-gas-detail-${ticketId}`);
+    if (claraGasDetailEl) {
+      claraGasDetailEl.textContent = `${kmTotal} km ÷ ${rend} km/l × $${precioGas}/L`;
+    }
+
+    const claraCasetasDetailEl = document.getElementById(`cot-clara-casetas-detail-${ticketId}`);
+    if (claraCasetasDetailEl) {
+      claraCasetasDetailEl.textContent = parseFloat(asis.casetasMonto || 0) > 0 ? (asis.idaYVueltaCasetas !== false ? 'Ida y vuelta (x2)' : 'Un sentido') : 'Sin peajes';
+    }
+
+    const claraViaticosDetailEl = document.getElementById(`cot-clara-viaticos-detail-${ticketId}`);
+    if (claraViaticosDetailEl) {
+      claraViaticosDetailEl.textContent = `(Hospedaje: ${formatMoney(hospedajeClara)} + Alimentos: ${formatMoney(alimentosClara + nochesFueraClara)})`;
+    }
+
+    const alimCalcEl = document.getElementById(`cot-asis-viaticos-alim-calc-${ticketId}`);
+    if (alimCalcEl) {
+      alimCalcEl.innerHTML = `🍽️ Alimentos: <strong>${diasAlim} día(s)</strong> × <strong>${numPers} pers</strong> × <strong>$${cuotaAlim}</strong> = <strong style="color: #8b5cf6;">${formatMoney(alimentosClara)}</strong>`;
+    }
+
+    const hospCalcEl = document.getElementById(`cot-asis-viaticos-hosp-calc-${ticketId}`);
+    if (hospCalcEl) {
+      hospCalcEl.innerHTML = `🏨 Hospedaje: <strong>${noches} noche(s)</strong> × <strong>${formatMoney(precioHospNoche)}</strong> = <strong style="color: #8b5cf6;">${formatMoney(hospedajeClara)}</strong>`;
+    }
+
+    const hintHospEl = document.getElementById(`cot-asis-hospedaje-ref-hint-${ticketId}`);
+    if (hintHospEl) {
+      const hospRefs = [1, 2, 3, 4, 5, 6].map(p => `${p}p: $${Math.round((COTIZADOR_TARIFAS_HOSPEDAJE[p] || 1000) / 100) / 10}k`).join(', ');
+      hintHospEl.innerHTML = `Tarifa ref. (${numPers}p): <strong>${formatMoney(COTIZADOR_TARIFAS_HOSPEDAJE[numPers] || 1500)}</strong> · Ref: ${hospRefs}`;
+    }
+
+    const lblAlim = document.getElementById(`cot-asis-label-alimentos-${ticketId}`);
+    if (lblAlim) lblAlim.textContent = `Días Alimentos ($${cuotaAlim} pp)`;
+
+    const lblFuera = document.getElementById(`cot-asis-label-noches-fuera-${ticketId}`);
+    if (lblFuera) lblFuera.textContent = `Noches Fuera ($${cuotaFuera} pp)`;
 
     const claraCasTbl = document.getElementById(`cot-clara-casetas-tbl-${ticketId}`);
     if (claraCasTbl) claraCasTbl.textContent = formatMoney(casetasClara);
@@ -2373,23 +2916,10 @@ async function guardarCotizacionInternaTicket(ticketId) {
   t.fechaModificacion = nowIso;
   t.modificadoPor = userName;
   draft.guardada = true;
-
-  if (typeof document !== 'undefined') {
-    const quickMontoInput = document.getElementById(`quick-cot-monto-${ticketId}`);
-    if (quickMontoInput) {
-      quickMontoInput.value = draft.total.toFixed(2);
-      quickMontoInput.dispatchEvent(new Event('input', { bubbles: true }));
-    }
-
-    const badgeSaved = document.getElementById(`cotizador-badge-saved-${ticketId}`);
-    if (badgeSaved) {
-      badgeSaved.style.background = 'rgba(34, 197, 94, 0.12)';
-      badgeSaved.style.color = '#22c55e';
-      badgeSaved.style.border = '1px solid rgba(34, 197, 94, 0.3)';
-      badgeSaved.innerHTML = '<i data-lucide="check" style="width: 10px; height: 10px;"></i> Guardada';
-      if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: badgeSaved });
-    }
-  }
+  draft.guardadaAntes = true;
+  draft.modoEdicion = false;
+  draft.fechaActualizacion = nowIso;
+  draft.modificadoPor = userName;
 
   if (typeof safeSetJSON === 'function' && typeof tickets !== 'undefined') {
     safeSetJSON('sapi_tickets', tickets);
@@ -2404,6 +2934,17 @@ async function guardarCotizacionInternaTicket(ticketId) {
 
   const formatMoney = (val) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(val || 0);
 
+  if (typeof document !== 'undefined') {
+    const quickMontoInput = document.getElementById(`quick-cot-monto-${ticketId}`);
+    if (quickMontoInput) {
+      quickMontoInput.value = draft.total.toFixed(2);
+      quickMontoInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+
+    // Refrescar inmediatamente el cotizador completo para que cambie a la vista formal guardada
+    refrescarCotizadorCompletoTicket(ticketId);
+  }
+
   if (typeof mostrarNotificacion === 'function') {
     mostrarNotificacion(`Cotización interna guardada correctamente (${formatMoney(draft.total)} MXN).`, 'success');
   }
@@ -2415,7 +2956,7 @@ async function guardarCotizacionInternaTicket(ticketId) {
 
 function limpiarCotizacionInternaTicket(ticketId) {
   if (typeof confirm === 'function') {
-    const confirmar = confirm('¿Estás seguro de que deseas limpiar todos los conceptos de esta cotización interna?');
+    const confirmar = confirm('¿Estás seguro de que deseas eliminar y limpiar los conceptos de esta cotización interna?');
     if (!confirmar) return;
   }
 
@@ -2428,21 +2969,71 @@ function limpiarCotizacionInternaTicket(ticketId) {
     draft.iva = 0;
     draft.total = 0;
     draft.guardada = false;
+    draft.guardadaAntes = false;
+    draft.modoEdicion = true;
   }
 
-  window.recalcularCotizacionTicket(ticketId);
-
-  if (typeof document !== 'undefined') {
-    const wrapper = document.getElementById(`cotizador-table-wrapper-${ticketId}`);
-    if (wrapper) {
-      wrapper.innerHTML = renderTablaCotizacionTicket(ticketId);
-      if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: wrapper });
+  const t = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets.find(x => x.id === ticketId) : null;
+  if (t) {
+    delete t.cotizacionInterna;
+    t.montoCotizacion = 0;
+    t.cotSubtotal = 0;
+    t.cotIva = 0;
+    t.cotTotal = 0;
+    t.claraTotal = 0;
+    if (typeof safeSetJSON === 'function' && typeof tickets !== 'undefined') {
+      safeSetJSON('sapi_tickets', tickets);
+    }
+    if (typeof window !== 'undefined' && window.supabaseClient && typeof window.pushToSupabase === 'function') {
+      window.pushToSupabase('tickets', t).catch(() => {});
     }
   }
 
+  window.recalcularCotizacionTicket(ticketId);
+  refrescarCotizadorCompletoTicket(ticketId);
+
   if (typeof mostrarNotificacion === 'function') {
-    mostrarNotificacion('Cotización interna reiniciada.', 'info');
+    mostrarNotificacion('Cotización interna descartada.', 'info');
   }
+}
+
+function refrescarCotizadorCompletoTicket(ticketId) {
+  if (typeof document === 'undefined') return;
+  const wrapper = document.getElementById(`cotizador-wrapper-${ticketId}`);
+  const t = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets.find(x => x.id === ticketId) : null;
+  if (!wrapper || !t) return;
+
+  const temp = document.createElement('div');
+  temp.innerHTML = renderCotizadorInternoTicketHtml(t);
+  const newEl = temp.firstElementChild;
+  if (newEl) {
+    wrapper.replaceWith(newEl);
+    if (typeof lucide !== 'undefined' && lucide.createIcons) {
+      lucide.createIcons({ root: newEl });
+    }
+  }
+}
+
+function activarEdicionCotizacionTicket(ticketId) {
+  const draft = window._tempCotizaciones && window._tempCotizaciones[ticketId];
+  if (!draft) return;
+  draft.modoEdicion = true;
+  draft.guardada = false;
+  refrescarCotizadorCompletoTicket(ticketId);
+}
+
+function cancelarEdicionCotizacionTicket(ticketId) {
+  const t = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets.find(x => x.id === ticketId) : null;
+  if (t && t.cotizacionInterna && Array.isArray(t.cotizacionInterna.items)) {
+    window._tempCotizaciones[ticketId] = JSON.parse(JSON.stringify(t.cotizacionInterna));
+    window._tempCotizaciones[ticketId].guardada = true;
+    window._tempCotizaciones[ticketId].guardadaAntes = true;
+    window._tempCotizaciones[ticketId].modoEdicion = false;
+  } else if (window._tempCotizaciones && window._tempCotizaciones[ticketId]) {
+    window._tempCotizaciones[ticketId].modoEdicion = false;
+    window._tempCotizaciones[ticketId].guardada = true;
+  }
+  refrescarCotizadorCompletoTicket(ticketId);
 }
 
 function toggleCotizadorInterno(ticketId) {
@@ -2450,6 +3041,7 @@ function toggleCotizadorInterno(ticketId) {
   const body = document.getElementById(`cotizador-body-container-${ticketId}`);
   const toggleText = document.getElementById(`cotizador-toggle-text-${ticketId}`);
   const toggleIcon = document.getElementById(`cotizador-toggle-icon-${ticketId}`);
+  const draft = window._tempCotizaciones && window._tempCotizaciones[ticketId];
   if (!body) return;
 
   const isCollapsed = body.style.display === 'none';
@@ -2457,10 +3049,12 @@ function toggleCotizadorInterno(ticketId) {
     body.style.display = 'flex';
     if (toggleText) toggleText.textContent = 'Contraer';
     if (toggleIcon) toggleIcon.setAttribute('data-lucide', 'chevron-up');
+    if (draft) draft.colapsado = false;
   } else {
     body.style.display = 'none';
     if (toggleText) toggleText.textContent = 'Mostrar';
     if (toggleIcon) toggleIcon.setAttribute('data-lucide', 'chevron-down');
+    if (draft) draft.colapsado = true;
   }
   if (typeof lucide !== 'undefined' && lucide.createIcons) {
     lucide.createIcons({ root: toggleIcon?.parentElement });
@@ -3057,7 +3651,7 @@ function verDetalleTicket(id) {
 
     ${window.renderComentariosInternosHtml(t)}
 
-    <div style="display:flex; justify-content:center; gap: 4px; height: 35px; width: 80%; margin: 2rem auto 0.5rem auto; opacity: 0.2; color: var(--text-primary);">
+    <div style="display:flex; justify-content:center; gap: 4px; height: 35px; width: 100%; max-width: 320px; margin: 2rem auto 0.5rem auto; opacity: 0.2; color: var(--text-primary);">
       <div style="width:2px; background:currentColor;"></div><div style="width:4px; background:currentColor;"></div>
       <div style="width:1px; background:currentColor;"></div><div style="width:3px; background:currentColor;"></div>
       <div style="width:5px; background:currentColor;"></div><div style="width:2px; background:currentColor;"></div>
@@ -4476,10 +5070,18 @@ export {
   recalcularCotizacionTicket,
   guardarCotizacionInternaTicket,
   limpiarCotizacionInternaTicket,
+  refrescarCotizadorCompletoTicket,
+  activarEdicionCotizacionTicket,
+  cancelarEdicionCotizacionTicket,
   COTIZADOR_LINEAS,
   COTIZADOR_DESCUENTOS_CLIENTE,
   COTIZADOR_TARIFAS_CUADRILLA,
   COTIZADOR_TARIFAS_HOSPEDAJE,
+  COTIZADOR_PARAMETROS,
+  COTIZADOR_DEFAULT_CONFIG,
+  aplicarConfigCotizador,
+  inicializarConfigCotizador,
+  obtenerConfigCotizadorActual,
   switchCommentTab,
   agregarComentarioInterno,
   agregarComentarioExterno,
@@ -4520,10 +5122,18 @@ if (typeof window !== "undefined") {
     recalcularCotizacionTicket,
     guardarCotizacionInternaTicket,
     limpiarCotizacionInternaTicket,
+    refrescarCotizadorCompletoTicket,
+    activarEdicionCotizacionTicket,
+    cancelarEdicionCotizacionTicket,
     COTIZADOR_LINEAS,
     COTIZADOR_DESCUENTOS_CLIENTE,
     COTIZADOR_TARIFAS_CUADRILLA,
     COTIZADOR_TARIFAS_HOSPEDAJE,
+    COTIZADOR_PARAMETROS,
+    COTIZADOR_DEFAULT_CONFIG,
+    aplicarConfigCotizador,
+    inicializarConfigCotizador,
+    obtenerConfigCotizadorActual,
     switchCommentTab,
     agregarComentarioInterno,
     agregarComentarioExterno,
@@ -4561,10 +5171,18 @@ if (typeof window !== "undefined") {
   window.recalcularCotizacionTicket = recalcularCotizacionTicket;
   window.guardarCotizacionInternaTicket = guardarCotizacionInternaTicket;
   window.limpiarCotizacionInternaTicket = limpiarCotizacionInternaTicket;
+  window.refrescarCotizadorCompletoTicket = refrescarCotizadorCompletoTicket;
+  window.activarEdicionCotizacionTicket = activarEdicionCotizacionTicket;
+  window.cancelarEdicionCotizacionTicket = cancelarEdicionCotizacionTicket;
   window.COTIZADOR_LINEAS = COTIZADOR_LINEAS;
   window.COTIZADOR_DESCUENTOS_CLIENTE = COTIZADOR_DESCUENTOS_CLIENTE;
   window.COTIZADOR_TARIFAS_CUADRILLA = COTIZADOR_TARIFAS_CUADRILLA;
   window.COTIZADOR_TARIFAS_HOSPEDAJE = COTIZADOR_TARIFAS_HOSPEDAJE;
+  window.COTIZADOR_PARAMETROS = COTIZADOR_PARAMETROS;
+  window.COTIZADOR_DEFAULT_CONFIG = COTIZADOR_DEFAULT_CONFIG;
+  window.aplicarConfigCotizador = aplicarConfigCotizador;
+  window.inicializarConfigCotizador = inicializarConfigCotizador;
+  window.obtenerConfigCotizadorActual = obtenerConfigCotizadorActual;
   window.switchCommentTab = switchCommentTab;
   window.agregarComentarioInterno = agregarComentarioInterno;
   window.agregarComentarioExterno = agregarComentarioExterno;

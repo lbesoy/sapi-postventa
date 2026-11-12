@@ -866,12 +866,10 @@ function verDetalle(id) {
       localEventos.forEach(ev => {
         if (ev.ordenId === o.id) {
           if (isTecnico) {
-            const evTecNorm = normStr(ev.tecnicoNombre);
-            const miNorm = normStr(miTecnicoNombre);
-            const myId = currentSession.userId;
-            const isIdMatch = Boolean(myId && (ev.tecnicoId === myId || ev.tecnico === myId));
-            const isNameMatch = evTecNorm && miNorm && (evTecNorm === miNorm || evTecNorm.includes(miNorm) || miNorm.includes(evTecNorm));
-            if (!isIdMatch && !isNameMatch) {
+            const isMatch = (typeof matchTecnico === 'function' ? matchTecnico(ev.tecnicoNombre, miTecnicoNombre) : false) ||
+                            (window.matchTecnico ? window.matchTecnico(ev.tecnicoNombre, miTecnicoNombre) : false) ||
+                            Boolean(currentSession.userId && (ev.tecnicoId === currentSession.userId || ev.tecnico === currentSession.userId));
+            if (!isMatch) {
               return;
             }
           }
@@ -908,8 +906,17 @@ function verDetalle(id) {
             }
           } catch(e){}
 
-          // Verificar si ya existe en la bitácora
-          const existe = items.some(b => b.id === ev.id || (b.fecha === fISO && b.tecnico === ev.tecnicoNombre && b.entrada === ent));
+          // Verificar si ya existe en la bitácora (limpiando prefijo bit- y normalizando fechas/técnico)
+          const cleanEvId = String(ev.id || '').replace(/^bit-/, '');
+          const existe = items.some(b => {
+            const cleanBId = String(b.id || '').replace(/^bit-/, '');
+            if (cleanBId === cleanEvId || b.id === ev.id) return true;
+            const bDate = b.fecha ? (b.fecha.includes('T') ? b.fecha.split('T')[0] : b.fecha) : '';
+            const matchT = (typeof matchTecnico === 'function' ? matchTecnico(b.tecnico, ev.tecnicoNombre) : false) ||
+                           (window.matchTecnico ? window.matchTecnico(b.tecnico, ev.tecnicoNombre) : false) ||
+                           b.tecnico === ev.tecnicoNombre;
+            return bDate === fISO && matchT && b.entrada === ent;
+          });
           
           if (!existe) {
             const evDesc = (ev.descripcion || '').trim();
@@ -1101,6 +1108,13 @@ function verDetalle(id) {
           const badgeBg = isTrasladoRegreso ? 'rgba(71, 85, 105, 0.1)' : 'rgba(16, 185, 129, 0.1)';
           const badgeText = isTrasladoRegreso ? '#475569' : '#10b981';
 
+          const currentUser = (typeof usuarios !== 'undefined' && Array.isArray(usuarios)) ? usuarios.find(u => u && u.id === currentSession.userId) : null;
+          const miTecnicoNombre = currentUser ? currentUser.nombre : (currentSession.nombre || '');
+          const esAutor = (typeof matchTecnico === 'function' ? matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
+                          (window.matchTecnico ? window.matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
+                          (currentSession.userId && (b.tecnicoId === currentSession.userId || b.tecnico === currentSession.userId));
+          const puedeEditar = (['superadmin', 'admin', 'supervisor'].includes(currentSession.viewMode) || (currentSession.viewMode === 'tecnico' && esAutor)) && (!isClosed || isTrasladoRegreso);
+
           return `
             <div style="background:var(--bg-body); border-left: 3px solid ${borderColor}; border-radius:4px; padding:0.75rem 1rem; margin-top:0.6rem;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem; flex-wrap:wrap; gap:0.5rem;">
@@ -1109,7 +1123,7 @@ function verDetalle(id) {
                     ${(b.tecnico || 'U').charAt(0).toUpperCase()}
                   </div>
                   <span style="font-size:0.85rem; font-weight:600; color:var(--text-primary);">${b.tecnico || 'Desconocido'}</span>
-                  ${(['superadmin', 'admin'].includes(currentSession.viewMode) && (!isClosed || isTrasladoRegreso)) ? `<button class="action-btn" onclick="editarBitacora('${o.id}', '${b.id}')" title="Editar Bitácora" style="padding:0.15rem; margin-left:0.5rem;"><i data-lucide="pencil" style="width:12px;height:12px;"></i></button>` : ''}
+                  ${(puedeEditar) ? `<button class="action-btn" onclick="editarBitacora('${o.id}', '${b.id}')" title="Editar Bitácora" style="padding:0.15rem; margin-left:0.5rem;"><i data-lucide="pencil" style="width:12px;height:12px;"></i></button>` : ''}
                 </div>
                 <div style="display:flex; align-items:center; gap:0.4rem;">
                   <span class="badge" style="background:${badgeBg}; color:${badgeText}; border-radius:99px; padding:0.15rem 0.45rem; font-size:0.65rem; font-weight:700;">REPORTADO</span>

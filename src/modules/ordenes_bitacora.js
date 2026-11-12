@@ -116,9 +116,18 @@ function abrirBitacora(id, defaultNote = '', isOnlyTraslado = false) {
   }
 
   const fechaInput = document.getElementById('bitacora-fecha');
-  fechaInput.value = rango.max; // pre-selecciona el último día hábil (hoy o viernes si es fin de semana)
-  fechaInput.min = rango.min;
-  fechaInput.max = rango.max;
+  if (fechaInput) {
+    fechaInput.value = rango.max; // pre-selecciona el último día hábil (hoy o viernes si es fin de semana)
+    if (['superadmin', 'admin'].includes(currentSession.viewMode)) {
+      fechaInput.removeAttribute('min');
+      fechaInput.removeAttribute('max');
+      fechaInput.min = '';
+      fechaInput.max = '';
+    } else {
+      fechaInput.min = rango.min;
+      fechaInput.max = rango.max;
+    }
+  }
 
   document.getElementById('bitacora-nota').value = defaultNote || '';
   document.getElementById('bitacora-entrada').value = '';
@@ -151,26 +160,56 @@ function iniciarReporteDesdeAsignacion(ordenId, bitacoraId) {
     mostrarNotificacion('Solo los técnicos, supervisores y superadmins pueden registrar avances o llenar la bitácora.', 'error');
     return;
   }
-  const b = o.bitacora?.find(x => x.id === bitacoraId);
-  if (!b) return;
+
+  const cleanId = String(bitacoraId || '').replace(/^bit-/, '').replace(/^traslado-ida-/, '').replace(/^traslado-regreso-/, '');
+  let b = o.bitacora?.find(x => x.id === cleanId || x.id === bitacoraId);
+
+  // Si no se encuentra en o.bitacora, buscar en sapi_calendario_eventos como fallback
+  if (!b) {
+    const localEventos = (typeof safeGetJSON === 'function')
+      ? safeGetJSON('sapi_calendario_eventos', [])
+      : JSON.parse(localStorage.getItem('sapi_calendario_eventos') || '[]');
+    const ev = localEventos.find(x => x.id === bitacoraId || x.id === cleanId || x.id === `bit-${cleanId}`);
+    if (ev) {
+      const dStart = ev.start ? new Date(ev.start) : new Date();
+      const dEnd = ev.end ? new Date(ev.end) : null;
+      const fStr = !isNaN(dStart) ? dStart.toISOString().split('T')[0] : '';
+      const hEntrada = !isNaN(dStart) ? dStart.toTimeString().substring(0, 5) : '08:00';
+      const hSalida = dEnd && !isNaN(dEnd) ? dEnd.toTimeString().substring(0, 5) : '18:00';
+      b = {
+        id: cleanId,
+        fecha: fStr,
+        tecnico: ev.tecnicoNombre || ev.tecnicoId,
+        tecnicoId: ev.tecnicoId,
+        entrada: hEntrada,
+        salida: hSalida,
+        nota: ev.descripcion || '',
+        realizado: false
+      };
+      if (!o.bitacora) o.bitacora = [];
+      o.bitacora.push(b);
+    }
+  }
+
+  if (!b) {
+    mostrarNotificacion('No se encontró la asignación programada.', 'warning');
+    return;
+  }
 
   if (currentSession.viewMode === 'tecnico') {
     const currentUser = (typeof usuarios !== 'undefined' && Array.isArray(usuarios)) ? usuarios.find(u => u && u.id === currentSession.userId) : null;
     const miTecnicoNombre = currentUser ? currentUser.nombre : (currentSession.nombre || '');
-    const normStr = s => (s || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    const bTecNorm = normStr(b.tecnico);
-    const miNorm = normStr(miTecnicoNombre);
-    const myId = currentSession.userId;
-    const isIdMatch = Boolean(myId && (b.tecnicoId === myId || b.tecnico === myId));
-    const isNameMatch = bTecNorm && miNorm && (bTecNorm === miNorm || bTecNorm.includes(miNorm) || miNorm.includes(bTecNorm));
-    if (!isIdMatch && !isNameMatch) {
+    const isMatch = (typeof matchTecnico === 'function' ? matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
+                    (window.matchTecnico ? window.matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
+                    (currentSession.userId && (b.tecnicoId === currentSession.userId || b.tecnico === currentSession.userId));
+    if (!isMatch) {
       mostrarNotificacion('Solo puedes reportar tus propias asignaciones programadas.', 'error');
       return;
     }
   }
 
   window.currentBitacoraOrdenId = ordenId;
-  window.currentBitacoraEntryId = bitacoraId;
+  window.currentBitacoraEntryId = b.id;
 
   // Modificar título del modal para contextualizar
   const modalTitle = document.getElementById('modal-bitacora-title');
@@ -178,22 +217,36 @@ function iniciarReporteDesdeAsignacion(ordenId, bitacoraId) {
 
   const fechaInput = document.getElementById('bitacora-fecha');
   if (fechaInput) {
-    let dateStr = b.fecha;
-    if (dateStr.includes('T')) dateStr = dateStr.split('T')[0];
+    let dateStr = '';
+    if (typeof b.fecha === 'string') {
+      dateStr = b.fecha.includes('T') ? b.fecha.split('T')[0] : b.fecha;
+    } else if (b.fecha instanceof Date) {
+      dateStr = b.fecha.toISOString().split('T')[0];
+    }
     fechaInput.value = dateStr;
-    // Permitir al técnico registrar la fecha programada
+    // Permitir al técnico registrar la fecha programada sin bloqueos de rango previo
+    fechaInput.removeAttribute('min');
+    fechaInput.removeAttribute('max');
     fechaInput.min = '';
     fechaInput.max = '';
   }
 
   // Pre-rellenar horas de la asignación y limpiar la nota por defecto del supervisor
-  document.getElementById('bitacora-nota').value = '';
-  document.getElementById('bitacora-entrada').value = b.entrada || '';
-  document.getElementById('bitacora-salida').value = b.salida || '';
-  document.getElementById('bitacora-horas-traslado').value = b.horas_traslado || '';
-  document.getElementById('bitacora-horas-regreso').value = b.horas_regreso || '';
+  const notaEl = document.getElementById('bitacora-nota');
+  if (notaEl) {
+    notaEl.value = (b.nota && !b.nota.includes('Programado por supervisor')) ? b.nota : '';
+  }
+  const entEl = document.getElementById('bitacora-entrada');
+  if (entEl) entEl.value = b.entrada || '08:00';
+  const salEl = document.getElementById('bitacora-salida');
+  if (salEl) salEl.value = b.salida || '18:00';
+  const htEl = document.getElementById('bitacora-horas-traslado');
+  if (htEl) htEl.value = b.horas_traslado || '';
+  const hrEl = document.getElementById('bitacora-horas-regreso');
+  if (hrEl) hrEl.value = b.horas_regreso || '';
   
-  document.getElementById('modal-bitacora-overlay').classList.add('open');
+  const modalOverlay = document.getElementById('modal-bitacora-overlay');
+  if (modalOverlay) modalOverlay.classList.add('open');
 }
 window.iniciarReporteDesdeAsignacion = iniciarReporteDesdeAsignacion;
 
@@ -205,31 +258,58 @@ function editarBitacora(ordenId, bitacoraId) {
     mostrarNotificacion('No se pueden editar avances en una orden cerrada o completada.', 'error');
     return;
   }
-  const b = o.bitacora?.find(x => x.id === bitacoraId);
+  const cleanId = String(bitacoraId || '').replace(/^bit-/, '');
+  const b = o.bitacora?.find(x => x.id === bitacoraId || String(x.id).replace(/^bit-/, '') === cleanId);
   if (!b) return;
 
+  if (currentSession.viewMode === 'tecnico') {
+    const currentUser = (typeof usuarios !== 'undefined' && Array.isArray(usuarios)) ? usuarios.find(u => u && u.id === currentSession.userId) : null;
+    const miTecnicoNombre = currentUser ? currentUser.nombre : (currentSession.nombre || '');
+    const isMatch = (typeof matchTecnico === 'function' ? matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
+                    (window.matchTecnico ? window.matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
+                    (currentSession.userId && (b.tecnicoId === currentSession.userId || b.tecnico === currentSession.userId));
+    if (!isMatch) {
+      mostrarNotificacion('Solo puedes editar tus propios avances de bitácora.', 'error');
+      return;
+    }
+  }
+
   window.currentBitacoraOrdenId = ordenId;
-  window.currentBitacoraEntryId = bitacoraId;
+  window.currentBitacoraEntryId = b.id;
 
   // Establecer título del modal
   const modalTitle = document.getElementById('modal-bitacora-title');
   if (modalTitle) modalTitle.textContent = 'Editar Entrada de Bitácora';
 
   const fechaInput = document.getElementById('bitacora-fecha');
-  const dObj = new Date(b.fecha);
-  const dateStr = !isNaN(dObj) ? dObj.toISOString().split('T')[0] : '';
-  fechaInput.value = dateStr;
-  
-  // Como admin, quitamos las restricciones de fecha para poder editar fechas pasadas
-  fechaInput.min = '';
-  fechaInput.max = '';
+  if (fechaInput) {
+    let dateStr = '';
+    if (typeof b.fecha === 'string') {
+      dateStr = b.fecha.includes('T') ? b.fecha.split('T')[0] : b.fecha;
+    } else if (b.fecha instanceof Date) {
+      dateStr = b.fecha.toISOString().split('T')[0];
+    }
+    fechaInput.value = dateStr;
+    
+    // Quitar restricciones de fecha para permitir corregir la fecha existente
+    fechaInput.removeAttribute('min');
+    fechaInput.removeAttribute('max');
+    fechaInput.min = '';
+    fechaInput.max = '';
+  }
 
-  document.getElementById('bitacora-nota').value = b.nota || '';
-  document.getElementById('bitacora-entrada').value = b.entrada || '';
-  document.getElementById('bitacora-salida').value = b.salida || '';
-  document.getElementById('bitacora-horas-traslado').value = b.horas_traslado || '';
-  document.getElementById('bitacora-horas-regreso').value = b.horas_regreso || '';
-  document.getElementById('modal-bitacora-overlay').classList.add('open');
+  const notaEl = document.getElementById('bitacora-nota');
+  if (notaEl) notaEl.value = b.nota || '';
+  const entEl = document.getElementById('bitacora-entrada');
+  if (entEl) entEl.value = b.entrada || '';
+  const salEl = document.getElementById('bitacora-salida');
+  if (salEl) salEl.value = b.salida || '';
+  const htEl = document.getElementById('bitacora-horas-traslado');
+  if (htEl) htEl.value = b.horas_traslado || '';
+  const hrEl = document.getElementById('bitacora-horas-regreso');
+  if (hrEl) hrEl.value = b.horas_regreso || '';
+  const modalOverlay = document.getElementById('modal-bitacora-overlay');
+  if (modalOverlay) modalOverlay.classList.add('open');
 }
 
 function cerrarBitacora(e) {
@@ -246,20 +326,17 @@ function actualizarEventoCalendarioDesdeBitacora(orden, bitacoraEntry) {
       : JSON.parse(localStorage.getItem('sapi_calendario_eventos') || '[]');
     
     // Buscar si ya existe el evento por ID
-    let idx = localEventos.findIndex(x => x.id === bitacoraEntry.id || x.id === `bit-${bitacoraEntry.id}`);
+    let idx = localEventos.findIndex(x => x.id === bitacoraEntry.id || x.id === `bit-${bitacoraEntry.id}` || String(x.id).replace('bit-', '') === String(bitacoraEntry.id).replace('bit-', ''));
     
     // Si no existe por ID, buscamos si hay algún evento de esta orden en el mismo día y técnico
     if (idx === -1 && bitacoraEntry.fecha) {
-      const bitDate = bitacoraEntry.fecha.substring(0, 10);
-      const bTecLower = (bitacoraEntry.tecnico || '').toLowerCase().trim();
+      const bitDate = bitacoraEntry.fecha ? (bitacoraEntry.fecha.includes('T') ? bitacoraEntry.fecha.split('T')[0] : bitacoraEntry.fecha) : '';
       idx = localEventos.findIndex(x => 
         x.ordenId === orden.id && 
         (x.start && x.start.substring(0, 10) === bitDate) &&
-        (x.tecnicoNombre === bitacoraEntry.tecnico || 
-         (x.tecnicoNombre && bTecLower && (
-           x.tecnicoNombre.toLowerCase().includes(bTecLower) ||
-           bTecLower.includes(x.tecnicoNombre.toLowerCase())
-         )))
+        ((typeof matchTecnico === 'function' ? matchTecnico(x.tecnicoNombre, bitacoraEntry.tecnico) : false) ||
+         (window.matchTecnico ? window.matchTecnico(x.tecnicoNombre, bitacoraEntry.tecnico) : false) ||
+         x.tecnicoNombre === bitacoraEntry.tecnico)
       );
     }
 
@@ -277,7 +354,7 @@ function actualizarEventoCalendarioDesdeBitacora(orden, bitacoraEntry) {
 
     const entradaHora = bitacoraEntry.entrada || '08:00';
     const salidaHora = bitacoraEntry.salida || '18:00';
-    const dateStr = bitacoraEntry.fecha ? bitacoraEntry.fecha.substring(0, 10) : new Date().toISOString().split('T')[0];
+    const dateStr = bitacoraEntry.fecha ? (bitacoraEntry.fecha.includes('T') ? bitacoraEntry.fecha.split('T')[0] : bitacoraEntry.fecha) : new Date().toISOString().split('T')[0];
     const startISO = `${dateStr}T${entradaHora}:00`;
     
     let endDateStr = dateStr;
@@ -300,7 +377,7 @@ function actualizarEventoCalendarioDesdeBitacora(orden, bitacoraEntry) {
     const eventTitle = `${(bitacoraEntry.tecnico || 'Téc').split(' ')[0]} | ${orden.cliente}`;
 
     const eventoObj = {
-      id: idx > -1 ? localEventos[idx].id : bitacoraEntry.id,
+      id: idx > -1 ? localEventos[idx].id : (bitacoraEntry.id ? (String(bitacoraEntry.id).startsWith('bit-') ? bitacoraEntry.id : `bit-${bitacoraEntry.id}`) : crypto.randomUUID()),
       titulo: eventTitle,
       start: new Date(startISO).toISOString(),
       end: new Date(endISO).toISOString(),
@@ -360,6 +437,9 @@ function guardarNotaBitacora() {
     return;
   }
 
+  const fechaClean = fecha.includes('T') ? fecha.split('T')[0] : fecha;
+  const fechaISO = `${fechaClean}T12:00:00.000Z`;
+
   const isAdmin = ['superadmin', 'admin'].includes(currentSession.viewMode);
   const isTraslado = document.getElementById('modal-bitacora-title')?.textContent === 'Registrar Traslado de Regreso';
   let hrsRegCalc = horasRegreso ? parseFloat(horasRegreso) : null;
@@ -389,7 +469,7 @@ function guardarNotaBitacora() {
         const dCierre = new Date(lastDateStr);
         dCierre.setHours(0,0,0,0);
         
-        const dSeleccionada = new Date(fecha + 'T00:00:00'); // Tratar la fecha seleccionada en local
+        const dSeleccionada = new Date(fechaClean + 'T00:00:00'); // Tratar la fecha seleccionada en local
         const diffTime = dSeleccionada.getTime() - dCierre.getTime();
         const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
         
@@ -402,7 +482,7 @@ function guardarNotaBitacora() {
       // Validar que esté dentro del rango hábil permitido (solo para creaciones libres no asignadas)
       if (!window.currentBitacoraEntryId) {
         const rango = calcularRangoFechasLaboral(10);
-        if (fecha < rango.min || fecha > rango.max) {
+        if (fechaClean < rango.min || fechaClean > rango.max) {
           mostrarNotificacion('La fecha seleccionada está fuera del rango permitido.', 'error');
           return;
         }
@@ -420,8 +500,10 @@ function guardarNotaBitacora() {
 
   let esAsignacionPendiente = false;
   if (window.currentBitacoraEntryId) {
-    const bIndex = o.bitacora.findIndex(x => x.id === window.currentBitacoraEntryId);
+    const curClean = String(window.currentBitacoraEntryId).replace(/^bit-/, '');
+    const bIndex = o.bitacora.findIndex(x => x.id === window.currentBitacoraEntryId || String(x.id).replace(/^bit-/, '') === curClean);
     if (bIndex >= 0) {
+      window.currentBitacoraEntryId = o.bitacora[bIndex].id;
       const bObj = o.bitacora[bIndex];
       if (bObj.realizado === false || (bObj.nota && bObj.nota.includes('Programado por supervisor') && bObj.realizado !== true)) {
         esAsignacionPendiente = true;
@@ -430,14 +512,14 @@ function guardarNotaBitacora() {
   } else if (fecha && o.bitacora) {
     // Si el técnico no abrió desde la tarjeta sino desde el botón "Agregar Avance",
     // vincular automáticamente la asignación pendiente si existe para esta misma fecha y técnico.
-    const bitDate = fecha.substring(0, 10);
+    const bitDate = fechaClean;
     const pendIdx = o.bitacora.findIndex(x => {
       if (x.realizado === true) return false;
-      const xDate = x.fecha ? x.fecha.substring(0, 10) : '';
+      const xDate = x.fecha ? (x.fecha.includes('T') ? x.fecha.split('T')[0] : x.fecha) : '';
       if (xDate !== bitDate) return false;
-      const xTec = (x.tecnico || '').toLowerCase().trim();
-      const tDest = (tecnicoDestino || '').toLowerCase().trim();
-      return xTec === tDest || xTec.includes(tDest) || tDest.includes(xTec);
+      return (typeof matchTecnico === 'function' ? matchTecnico(x.tecnico, tecnicoDestino) : false) ||
+             (window.matchTecnico ? window.matchTecnico(x.tecnico, tecnicoDestino) : false) ||
+             x.tecnico === tecnicoDestino;
     });
     if (pendIdx >= 0) {
       window.currentBitacoraEntryId = o.bitacora[pendIdx].id;
@@ -463,14 +545,14 @@ function guardarNotaBitacora() {
       for (const bit of ord.bitacora) {
         if (bit.id === window.currentBitacoraEntryId) continue; // Ignorar el mismo registro si estamos editando
         if (bit.realizado === false) continue; // Ignorar asignaciones pendientes no realizadas de supervisor
-        if (bit.tecnico !== tecnicoDestino) continue; // Solo validar registros del mismo técnico
+        const isSameTec = (typeof matchTecnico === 'function' ? matchTecnico(bit.tecnico, tecnicoDestino) : false) ||
+                          (window.matchTecnico ? window.matchTecnico(bit.tecnico, tecnicoDestino) : false) ||
+                          bit.tecnico === tecnicoDestino;
+        if (!isSameTec) continue; // Solo validar registros del mismo técnico
         
         try {
-          const bitDateObj = new Date(bit.fecha);
-          if (isNaN(bitDateObj)) continue;
-          const bitDate = bitDateObj.toISOString().split('T')[0];
-          
-          if (bitDate === fecha) { // Si están en la misma fecha
+          const bitDate = bit.fecha ? (bit.fecha.includes('T') ? bit.fecha.split('T')[0] : bit.fecha) : '';
+          if (bitDate === fechaClean) { // Si están en la misma fecha
             if (doOverlap(entrada, salida, bit.entrada, bit.salida)) {
               empalme = { ordenFolio: ord.folio || ord.id, entrada: bit.entrada, salida: bit.salida };
               break;
@@ -489,9 +571,10 @@ function guardarNotaBitacora() {
 
   if (window.currentBitacoraEntryId && !esAsignacionPendiente) {
     // MODO EDICIÓN REAL (de una bitácora ya reportada previamente)
-    const bIndex = o.bitacora.findIndex(x => x.id === window.currentBitacoraEntryId);
+    const curClean = String(window.currentBitacoraEntryId).replace(/^bit-/, '');
+    const bIndex = o.bitacora.findIndex(x => x.id === window.currentBitacoraEntryId || String(x.id).replace(/^bit-/, '') === curClean);
     if (bIndex >= 0) {
-      o.bitacora[bIndex].fecha = new Date(fecha).toISOString();
+      o.bitacora[bIndex].fecha = fechaISO;
       o.bitacora[bIndex].nota = nota;
       o.bitacora[bIndex].entrada = entrada;
       o.bitacora[bIndex].salida = salida;
@@ -508,7 +591,8 @@ function guardarNotaBitacora() {
     let bObjRef = null;
 
     if (esAsignacionPendiente) {
-      const bObj = o.bitacora.find(x => x.id === window.currentBitacoraEntryId);
+      const curClean = String(window.currentBitacoraEntryId).replace(/^bit-/, '');
+      const bObj = o.bitacora.find(x => x.id === window.currentBitacoraEntryId || String(x.id).replace(/^bit-/, '') === curClean);
       if (bObj) {
         bObjRef = bObj;
         progEntrada = bObj.entrada || '';
@@ -539,14 +623,24 @@ function guardarNotaBitacora() {
           }
         }
       }
-      // Eliminar el pendiente programado original
-      o.bitacora = o.bitacora.filter(x => x.id !== window.currentBitacoraEntryId);
+      // Eliminar el pendiente programado original y limpiar cualquier duplicado en la misma fecha para este técnico
+      o.bitacora = o.bitacora.filter(x => {
+        if (x.id === window.currentBitacoraEntryId || String(x.id).replace(/^bit-/, '') === curClean) return false;
+        if (x.realizado === false) {
+          const xDate = x.fecha ? (x.fecha.includes('T') ? x.fecha.split('T')[0] : x.fecha) : '';
+          const matchT = (typeof matchTecnico === 'function' ? matchTecnico(x.tecnico, tecnicoDestino) : false) ||
+                         (window.matchTecnico ? window.matchTecnico(x.tecnico, tecnicoDestino) : false) ||
+                         x.tecnico === tecnicoDestino;
+          if (xDate === fechaClean && matchT) return false;
+        }
+        return true;
+      });
     }
 
     // Insertar reporte de trabajo limpio y realizado
     const nuevaEntrada = {
       id: esAsignacionPendiente ? window.currentBitacoraEntryId : crypto.randomUUID(),
-      fecha: new Date(fecha).toISOString(),
+      fecha: fechaISO,
       nota: nota,
       entrada: entrada,
       salida: salida,
@@ -626,6 +720,8 @@ function guardarNotaBitacora() {
   renderTabla('servicios');
   if (typeof renderCalendario === 'function') {
     renderCalendario();
+  } else if (typeof window !== 'undefined' && typeof window.renderCalendario === 'function') {
+    window.renderCalendario();
   }
 }
 

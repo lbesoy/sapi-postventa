@@ -933,8 +933,13 @@ const {
   autoExtraerDesdePdfCotizacion,
   clearPdfInput,
   checkPdfSapMatchCount,
-  validarCotizacionConSAP,
-  syncSapCotizacionManual
+  syncSapCotizacionManual,
+  ejecutarDeltaSyncSAP,
+  iniciarDeltaSyncAutomatico,
+  detenerDeltaSyncAutomatico,
+  obtenerEstadoDeltaSync,
+  toggleDeltaSyncAuto,
+  actualizarIndicadoresDeltaSyncUI
 } = await import('../src/modules/sap_sync.js');
 
 assert.equal(typeof fetchClientesSAP, 'function', 'fetchClientesSAP debe ser una función');
@@ -1041,7 +1046,53 @@ assert.equal(checkPdfSapMatchCount('1101234', 1500, 'Cliente Test'), 3, 'Sin PDF
   globalThis.editandoTicketId = prevEditandoTicketId;
 }
 
-console.log('  ✅ Integración y Sincronización SAP (API_CONFIG, checkPdfSapMatchCount, poblarPedidosDropdown preservando pedidos, catálogos y exports): OK');
+// Test D: Sincronización Incremental SAP (Delta Sync)
+assert.equal(typeof ejecutarDeltaSyncSAP, 'function', 'ejecutarDeltaSyncSAP debe ser función');
+assert.equal(typeof iniciarDeltaSyncAutomatico, 'function', 'iniciarDeltaSyncAutomatico debe ser función');
+assert.equal(typeof detenerDeltaSyncAutomatico, 'function', 'detenerDeltaSyncAutomatico debe ser función');
+assert.equal(typeof obtenerEstadoDeltaSync, 'function', 'obtenerEstadoDeltaSync debe ser función');
+assert.equal(typeof toggleDeltaSyncAuto, 'function', 'toggleDeltaSyncAuto debe ser función');
+assert.equal(typeof actualizarIndicadoresDeltaSyncUI, 'function', 'actualizarIndicadoresDeltaSyncUI debe ser función');
+
+// Test D.1: Ciclo de vida de auto-sync programado
+iniciarDeltaSyncAutomatico(7);
+const estadoSync = obtenerEstadoDeltaSync();
+assert.equal(estadoSync.activo, true, 'Delta sync automático debe estar activo');
+assert.equal(estadoSync.intervaloMinutos, 7, 'El intervalo configurado debe ser 7 minutos');
+detenerDeltaSyncAutomatico();
+assert.equal(obtenerEstadoDeltaSync().activo, false, 'Delta sync automático debe quedar inactivo al detenerse');
+
+// Test D.2: Ejecución e integración reactiva de datos delta
+{
+  const prevFetch = globalThis.fetch;
+  const mockDeltaResponse = {
+    ok: true,
+    since: '2026-11-10T00:00:00.000Z',
+    cambios: { cotizaciones: 1, pedidos: 1, refacciones: 1, clientes: 1 },
+    items: {
+      cotizaciones: [{ numero_cotizacion: '990099', cliente: 'Cliente Delta Test', monto: 18500 }],
+      pedidos: [{ numero_pedido: '880088', cliente_nombre: 'Cliente Delta Test', monto: 35000 }],
+      refacciones: [{ id: 'REF-DELTA-99', codigo: 'REF-DELTA-99', descripcion: 'Sensor Delta Test', stock: 5 }],
+      clientes: [{ id: 'CLI-DELTA-99', nombre: 'Cliente Delta Test', rfc: 'TEST990101XYZ' }]
+    },
+    duracion_ms: 240
+  };
+
+  globalThis.fetch = async () => ({
+    ok: true,
+    json: async () => mockDeltaResponse
+  });
+
+  const resDelta = await ejecutarDeltaSyncSAP({ silent: true, since: '2026-11-10T00:00:00.000Z' });
+  assert.ok(resDelta && resDelta.ok, 'ejecutarDeltaSyncSAP debe resolver con éxito');
+  assert.equal(resDelta.cambios.cotizaciones, 1, 'Debe registrar 1 cotización cambiada');
+  assert.equal(resDelta.cambios.pedidos, 1, 'Debe registrar 1 pedido cambiado');
+  assert.equal(resDelta.duracion_ms, 240, 'Debe preservar métrica de duración');
+
+  globalThis.fetch = prevFetch;
+}
+
+console.log('  ✅ Integración y Sincronización SAP (API_CONFIG, Delta Sync incremental, checkPdfSapMatchCount, dropdowns y exports): OK');
 
 // =========================================================================
 // PRUEBAS DE MÓDULO: OneDrive, Extracción SAT 26 Campos y Visor PDF
@@ -2080,7 +2131,12 @@ const {
   COTIZADOR_LINEAS,
   COTIZADOR_DESCUENTOS_CLIENTE,
   COTIZADOR_TARIFAS_CUADRILLA,
-  COTIZADOR_TARIFAS_HOSPEDAJE
+  COTIZADOR_TARIFAS_HOSPEDAJE,
+  COTIZADOR_PARAMETROS,
+  COTIZADOR_DEFAULT_CONFIG,
+  aplicarConfigCotizador,
+  inicializarConfigCotizador,
+  obtenerConfigCotizadorActual
 } = await import('../src/modules/tickets_detalle.js');
 
 // Test A: Existencia y tipo de las funciones exportadas
@@ -2225,6 +2281,17 @@ assert.equal(COTIZADOR_TARIFAS_HOSPEDAJE[4], 3000, 'Hospedaje 4p');
 assert.equal(COTIZADOR_TARIFAS_HOSPEDAJE[5], 4000, 'Hospedaje 5p');
 assert.equal(COTIZADOR_TARIFAS_HOSPEDAJE[6], 4500, 'Hospedaje 6p');
 
+// Parámetros y Catálogo del Cotizador
+assert.equal(COTIZADOR_PARAMETROS.cuotaAlimentos, 550, 'Cuota alimentos default 550');
+assert.equal(COTIZADOR_PARAMETROS.cuotaNocheFuera, 300, 'Cuota noche fuera default 300');
+assert.equal(COTIZADOR_PARAMETROS.factorKm, 11, 'Factor KM default 11');
+assert.equal(COTIZADOR_PARAMETROS.rendimientoKml, 9, 'Rendimiento Kml default 9');
+assert.equal(COTIZADOR_PARAMETROS.precioCombustible, 30, 'Precio combustible default 30');
+assert.equal(typeof aplicarConfigCotizador, 'function', 'aplicarConfigCotizador es función');
+assert.equal(typeof obtenerConfigCotizadorActual, 'function', 'obtenerConfigCotizadorActual es función');
+const currentCfg = obtenerConfigCotizadorActual();
+assert.ok(currentCfg && currentCfg.parametros && currentCfg.tarifasCuadrilla, 'Configuración del cotizador estructurada');
+
 // Test E2: Asistente de Presupuesto y Cálculo Automático de Conceptos (ZFAC02, ZFAC10, ZFAC05)
 global.window._tempCotizaciones['t-test-asis'] = {
   linea: 'CON',
@@ -2314,6 +2381,13 @@ assert.doesNotThrow(() => {
   toggleAsistenteCotizadorTicket('t-test-asis');
   actualizarParametroCotizadorTicket('t-test-asis', 'global', 'linea', 'TRI');
 }, 'Funciones de asistente y clara deben ser seguras');
+
+// Test: Cambio de número de personas actualiza automáticamente la tarifa de hospedaje sugerida
+actualizarParametroCotizadorTicket('t-test-asis', 'asistente', 'numPersonas', 3);
+assert.equal(draftAsis.asistente.precioHospedajeManual, 2500, 'Al cambiar a 3 personas, tarifa hospedaje debe actualizarse a 2500');
+assert.equal(draftAsis.claraHospedaje, 2500, 'Clara hospedaje debe calcularse con 2500 para 3 personas');
+actualizarParametroCotizadorTicket('t-test-asis', 'asistente', 'numPersonas', 2);
+assert.equal(draftAsis.asistente.precioHospedajeManual, 1500, 'Al regresar a 2 personas, tarifa hospedaje debe actualizarse a 1500');
 
 // Test E3: Generación de Tabla y Datos para Copiar a Excel (TSV / HTML)
 const excelData = generarDatosExportacionExcel('t-test-asis');
@@ -2576,6 +2650,10 @@ const {
   filtroTicketsV2,
   currentOrdSortCol,
   currentOrdSortDir,
+  ordenAntiguedadModo,
+  ordenAntiguedadRango,
+  ordenTipoFiltro,
+  ordenSupervisorFiltro,
   setFiltroEstadoServicios,
   setFiltroTicketsV2,
   toggleSortOrdenes,
@@ -2586,7 +2664,22 @@ const {
   cargarMasOrdenes,
   mostrarTodasLasOrdenes,
   resetOrdenPageLimit,
-  safeGetFilteredOrders
+  safeGetFilteredOrders,
+  toggleOrdenTipoFilterMenu,
+  setOrdenTipoFilter,
+  actualizarUIOrdenTipoFilter,
+  toggleOrdenSupervisorFilterMenu,
+  setOrdenSupervisorFilter,
+  actualizarUIOrdenSupervisorFilter,
+  toggleOrdenAntiguedadFilterMenu,
+  cambiarModoOrdenAntiguedad,
+  setOrdenAntiguedadRango,
+  setOrdenAntiguedadFilter,
+  actualizarUIOrdenAntiguedadFilter,
+  toggleOrdenSortMenu,
+  setOrdenSortDirection,
+  seleccionarColumnaOrdenServicio,
+  actualizarUIOrdenSortMenu
 } = await import('../src/modules/ordenes_listado.js');
 
 // Test A: Funciones y exports existen
@@ -2600,6 +2693,21 @@ assert.equal(typeof exportarOrdenesAExcel, 'function', 'exportarOrdenesAExcel de
 assert.equal(typeof cargarMasOrdenes, 'function', 'cargarMasOrdenes debe ser función');
 assert.equal(typeof mostrarTodasLasOrdenes, 'function', 'mostrarTodasLasOrdenes debe ser función');
 assert.equal(typeof resetOrdenPageLimit, 'function', 'resetOrdenPageLimit debe ser función');
+assert.equal(typeof toggleOrdenTipoFilterMenu, 'function', 'toggleOrdenTipoFilterMenu debe ser función');
+assert.equal(typeof setOrdenTipoFilter, 'function', 'setOrdenTipoFilter debe ser función');
+assert.equal(typeof actualizarUIOrdenTipoFilter, 'function', 'actualizarUIOrdenTipoFilter debe ser función');
+assert.equal(typeof toggleOrdenSupervisorFilterMenu, 'function', 'toggleOrdenSupervisorFilterMenu debe ser función');
+assert.equal(typeof setOrdenSupervisorFilter, 'function', 'setOrdenSupervisorFilter debe ser función');
+assert.equal(typeof actualizarUIOrdenSupervisorFilter, 'function', 'actualizarUIOrdenSupervisorFilter debe ser función');
+assert.equal(typeof toggleOrdenAntiguedadFilterMenu, 'function', 'toggleOrdenAntiguedadFilterMenu debe ser función');
+assert.equal(typeof cambiarModoOrdenAntiguedad, 'function', 'cambiarModoOrdenAntiguedad debe ser función');
+assert.equal(typeof setOrdenAntiguedadRango, 'function', 'setOrdenAntiguedadRango debe ser función');
+assert.equal(typeof setOrdenAntiguedadFilter, 'function', 'setOrdenAntiguedadFilter debe ser función');
+assert.equal(typeof actualizarUIOrdenAntiguedadFilter, 'function', 'actualizarUIOrdenAntiguedadFilter debe ser función');
+assert.equal(typeof toggleOrdenSortMenu, 'function', 'toggleOrdenSortMenu debe ser función');
+assert.equal(typeof setOrdenSortDirection, 'function', 'setOrdenSortDirection debe ser función');
+assert.equal(typeof seleccionarColumnaOrdenServicio, 'function', 'seleccionarColumnaOrdenServicio debe ser función');
+assert.equal(typeof actualizarUIOrdenSortMenu, 'function', 'actualizarUIOrdenSortMenu debe ser función');
 assert.doesNotThrow(() => {
   resetOrdenPageLimit();
   cargarMasOrdenes();
@@ -2626,6 +2734,21 @@ assert.doesNotThrow(() => {
   toggleSortOrdenes('cliente');
   toggleSortOrdenes('cliente');
   toggleSortOrdenes('fecha');
+  toggleOrdenTipoFilterMenu();
+  setOrdenTipoFilter('Garantía');
+  actualizarUIOrdenTipoFilter();
+  toggleOrdenSupervisorFilterMenu();
+  setOrdenSupervisorFilter('Juan Perez');
+  actualizarUIOrdenSupervisorFilter();
+  toggleOrdenAntiguedadFilterMenu();
+  cambiarModoOrdenAntiguedad('crea');
+  setOrdenAntiguedadRango('1_7');
+  setOrdenAntiguedadFilter('1_7');
+  actualizarUIOrdenAntiguedadFilter();
+  toggleOrdenSortMenu();
+  setOrdenSortDirection('asc');
+  seleccionarColumnaOrdenServicio('fecha-mod');
+  actualizarUIOrdenSortMenu();
 }, 'Las funciones de ordenes_listado no deben arrojar error en ausencia de DOM');
 
 // Test D: Deduplicación estricta en safeGetFilteredOrders
@@ -2741,12 +2864,23 @@ const {
   zoomDiagramaFlujo,
   resetZoomDiagramaFlujo,
   toggleSimbologiaFlujo,
-  filtrarRutaDiagrama
+  filtrarRutaDiagrama,
+  cambiarTabConfig,
+  cambiarSubTabCotizador,
+  cargarConfigCotizador,
+  guardarConfigCotizador,
+  restablecerConfigCotizador,
+  obtenerConfigCotizador,
+  cambiarTabPreferencias,
+  renderPerfilUsuarioPreferencias
 } = await import('../src/modules/preferencias.js');
 
 // Test A: Funciones y exports existen
 assert.equal(typeof cargarConfig, 'function', 'cargarConfig debe ser función');
 assert.equal(typeof guardarConfig, 'function', 'guardarConfig debe ser función');
+assert.equal(typeof cambiarTabConfig, 'function', 'cambiarTabConfig debe ser función');
+assert.equal(typeof cambiarTabPreferencias, 'function', 'cambiarTabPreferencias debe ser función');
+assert.equal(typeof renderPerfilUsuarioPreferencias, 'function', 'renderPerfilUsuarioPreferencias debe ser función');
 assert.equal(typeof toggleOneDriveDemoMode, 'function', 'toggleOneDriveDemoMode debe ser función');
 assert.equal(typeof guardarOneDriveConfig, 'function', 'guardarOneDriveConfig debe ser función');
 assert.equal(typeof initTableResizers, 'function', 'initTableResizers debe ser función');
@@ -2755,6 +2889,11 @@ assert.equal(typeof abrirRecuperarPassword, 'function', 'abrirRecuperarPassword 
 assert.equal(typeof abrirModalDiagramaFlujo, 'function', 'abrirModalDiagramaFlujo debe ser función');
 assert.equal(typeof zoomDiagramaFlujo, 'function', 'zoomDiagramaFlujo debe ser función');
 assert.equal(typeof resetZoomDiagramaFlujo, 'function', 'resetZoomDiagramaFlujo debe ser función');
+assert.equal(typeof cambiarSubTabCotizador, 'function', 'cambiarSubTabCotizador debe ser función');
+assert.equal(typeof cargarConfigCotizador, 'function', 'cargarConfigCotizador debe ser función');
+assert.equal(typeof guardarConfigCotizador, 'function', 'guardarConfigCotizador debe ser función');
+assert.equal(typeof restablecerConfigCotizador, 'function', 'restablecerConfigCotizador debe ser función');
+assert.equal(typeof obtenerConfigCotizador, 'function', 'obtenerConfigCotizador debe ser función');
 
 // Test B: Lógica de zoom con límites min/max
 resetZoomDiagramaFlujo();
@@ -2767,7 +2906,14 @@ const zoomMin = zoomDiagramaFlujo(-10);
 assert.equal(zoomMin, 0.6, 'zoomDiagramaFlujo debe limitar a mínimo 0.6');
 resetZoomDiagramaFlujo();
 
-// Test C: Invocación defensiva en Node.js (sin DOM)
+// Test C: Catálogo y valores por defecto del cotizador
+const cfgCot = obtenerConfigCotizador();
+assert.ok(cfgCot && cfgCot.parametros, 'obtenerConfigCotizador retorna estructura válida');
+assert.equal(cfgCot.parametros.cuotaAlimentos, 550, 'cuotaAlimentos default 550');
+assert.equal(cfgCot.parametros.cuotaNocheFuera, 300, 'cuotaNocheFuera default 300');
+assert.equal(cfgCot.parametros.factorKm, 11, 'factorKm default 11');
+
+// Test D: Invocación defensiva en Node.js (sin DOM)
 assert.doesNotThrow(() => {
   cargarConfig();
   guardarConfig();
@@ -2783,9 +2929,31 @@ assert.doesNotThrow(() => {
   toggleSimbologiaFlujo();
   filtrarRutaDiagrama('normal');
   filtrarRutaDiagrama('garantia');
+  cambiarTabConfig('empresa');
+  cambiarTabConfig('cotizador');
+  cambiarTabConfig('usuarios');
+  cambiarTabPreferencias('cuenta');
+  cambiarTabPreferencias('manuales');
+  cambiarTabPreferencias('ideas');
+  cambiarTabPreferencias('herramientas');
+  renderPerfilUsuarioPreferencias();
+  cambiarSubTabCotizador('todos');
+  cambiarSubTabCotizador('viaticos');
+  cambiarSubTabCotizador('cuadrillas');
+  cambiarSubTabCotizador('hospedaje');
+  cambiarSubTabCotizador('descuentos');
+  cargarConfigCotizador();
+  guardarConfigCotizador();
+  restablecerConfigCotizador();
 }, 'Las funciones de preferencias no deben arrojar error en ausencia de DOM');
 
-console.log('  ✅ Preferencias, Configuración General, Recuperación de Contraseña y Diagrama de Flujo: OK');
+// Test E: Estructura de tarifas por cuadrilla y hospedaje
+assert.equal(cfgCot.tarifasHospedaje[1], 1000, 'Tarifa hospedaje 1 persona = 1000');
+assert.equal(cfgCot.tarifasHospedaje[2], 1500, 'Tarifa hospedaje 2 personas = 1500');
+assert.equal(cfgCot.tarifasCuadrilla[1].externo, 3690.20, 'Tarifa cuadrilla 1 persona lista = 3690.20');
+assert.equal(cfgCot.descuentos['Socio'].mo, 25, 'Descuento Socio M.O. = 25%');
+
+console.log('  ✅ Preferencias, Configuración General, Catálogo del Cotizador y Diagrama de Flujo: OK');
 
 // ============================================================================
 // TEST 46: Sitios de Obra, Subvistas de Clientes y Portal de Usuarios
@@ -4655,6 +4823,45 @@ console.log('🧪 Verificando Separación de Técnicos Combinados por Comas...')
   assert.equal(restoredB.cotizacionInterna.claraTotal, 5000, 'claraTotal reconstruido');
 
   console.log('  ✅ Mapeo en Supabase de Cotización Interna y Viáticos Clara (ticketToRow & rowToTicket): OK');
+}
+
+// ==============================================================================
+// TEST: Paridad Total de Tickets, Eliminación de Límite 1500 y Purga v3
+// ==============================================================================
+{
+  console.log('🧪 Verificando Paridad Total de Tickets y Sincronización Autoritativa...');
+  const rootDir = process.cwd();
+  const appJs = fs.readFileSync(path.join(rootDir, 'app.js'), 'utf8');
+  const supaSyncJs = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+  const juntasJs = fs.readFileSync(path.join(rootDir, 'juntas.js'), 'utf8');
+  const juntasModJs = fs.readFileSync(path.join(rootDir, 'src/modules/juntas.js'), 'utf8');
+
+  // 1. Purga v3 de tickets fantasmas en app.js
+  assert.ok(appJs.includes('eurorep_tickets_cleaned_v3'), 'app.js debe incluir bandera de purga eurorep_tickets_cleaned_v3');
+
+  // 2. renderJuntaRevision en procesarActualizacionSupabaseUI
+  assert.ok(appJs.includes('window.renderJuntaRevision()'), 'procesarActualizacionSupabaseUI debe refrescar renderJuntaRevision');
+
+  // 3. supabaseSync.js no debe tener .limit(1500) en la descarga de tickets
+  assert.ok(!supaSyncJs.includes("sb.from('tickets').select(lightCols).order('created_at', { ascending: false }).limit(1500)"), 'supabaseSync.js no debe usar .limit(1500) en tickets');
+
+  // 4. supabaseSync.js debe usar fetchTablePaginated para tickets y flags de PDFs
+  assert.ok(supaSyncJs.includes("fetchTablePaginated('tickets', allTicketCols"), 'supabaseSync.js debe descargar tickets con fetchTablePaginated completo');
+  assert.ok(supaSyncJs.includes("fetchTablePaginated('tickets', 'id', 'id', true, (q) => q.not('pdf_cotizacion', 'is', null)"), 'supabaseSync.js debe paginar flags de pdf_cotizacion');
+  assert.ok(supaSyncJs.includes("fetchTablePaginated('tickets', 'id', 'id', true, (q) => q.not('pdf_pedido', 'is', null)"), 'supabaseSync.js debe paginar flags de pdf_pedido');
+
+  // 5. handleUpdate debe sincronizar window.tickets y window.ordenes en memoria
+  assert.ok(supaSyncJs.includes('window.tickets = mapped;'), 'handleUpdate debe sincronizar window.tickets');
+  assert.ok(supaSyncJs.includes('window.ordenes = mapped;'), 'handleUpdate debe sincronizar window.ordenes');
+
+  // 6. Detección de reactivación tras reposo (visibilitychange)
+  assert.ok(supaSyncJs.includes("document.addEventListener('visibilitychange'"), 'supabaseSync.js debe incluir listener visibilitychange para reposo');
+
+  // 7. Resiliencia de tkts en juntas.js y src/modules/juntas.js
+  assert.ok(juntasJs.includes('safeGetJSON(\'sapi_tickets\''), 'juntas.js debe contar con fallback resiliente a storage');
+  assert.ok(juntasModJs.includes('safeGetJSON(\'sapi_tickets\''), 'src/modules/juntas.js debe contar con fallback resiliente a storage');
+
+  console.log('  ✅ Paridad Total de Tickets, Eliminación de Límite 1500, Purga v3 y Sincronización Autoritativa: OK');
 }
 
 console.log('\n🎉 ¡TODAS LAS PRUEBAS DE MÓDULOS PASARON CON ÉXITO (100%)!\n');

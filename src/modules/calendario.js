@@ -410,8 +410,9 @@ function renderCalendario() {
           if (isEntryTest !== activeSandbox) return;
         }
 
-        let dateStr = b.fecha;
-        if (dateStr.includes('T')) dateStr = dateStr.split('T')[0];
+        if (!b.fecha) return;
+        let dateStr = typeof b.fecha === 'string' ? (b.fecha.includes('T') ? b.fecha.split('T')[0] : b.fecha) : (b.fecha instanceof Date ? b.fecha.toISOString().split('T')[0] : '');
+        if (!dateStr) return;
         
         const notaClean = (b.nota || '').trim();
         const cleanNotaSinTags = notaClean.replace(/(?:\r?\n|^)\[.*?\]/g, '').trim();
@@ -528,7 +529,7 @@ function renderCalendario() {
         if (b.horas_traslado && parseFloat(b.horas_traslado) > 0 && !isTrasladoEvent) {
           try {
             let idaDateStr = b.fecha_inicio_traslado || dateStr;
-            if (idaDateStr.includes('T')) idaDateStr = idaDateStr.split('T')[0];
+            if (typeof idaDateStr === 'string' && idaDateStr.includes('T')) idaDateStr = idaDateStr.split('T')[0];
             const keyIda = `ida_${o.id}_${b.tecnico || ''}_${idaDateStr}`;
             if (!pushedTraslados.has(keyIda)) {
               let startLlegada;
@@ -591,7 +592,7 @@ function renderCalendario() {
         if (b.horas_regreso && parseFloat(b.horas_regreso) > 0 && !isTrasladoEvent) {
           try {
             let regresoDateStr = b.fecha_fin_regreso || dateStr;
-            if (regresoDateStr.includes('T')) regresoDateStr = regresoDateStr.split('T')[0];
+            if (typeof regresoDateStr === 'string' && regresoDateStr.includes('T')) regresoDateStr = regresoDateStr.split('T')[0];
             const keyRegreso = `regreso_${o.id}_${b.tecnico || ''}_${regresoDateStr}`;
             if (!pushedTraslados.has(keyRegreso)) {
               let startRegreso;
@@ -1438,7 +1439,28 @@ function mostrarPopupBitacora(info) {
 
   const asignador = b?.asignadoPorName || p.creadoPorNombre || 'Supervisor';
 
+  const puedeLlenar = ['tecnico', 'supervisor', 'superadmin', 'admin'].includes(currentSession.viewMode);
+  const miTecNombre = (typeof currentSession !== 'undefined' && currentSession) ? (currentSession.nombre || '') : '';
+  const miTecId = (typeof currentSession !== 'undefined' && currentSession) ? currentSession.userId : '';
+  const esMiAsignacion = esSupervisorOrAdmin || !p.tecnico || matchTecnico(p.tecnico, miTecNombre) || (miTecId && (b?.tecnicoId === miTecId || p.tecnico === miTecId));
+
   let actionButtonsHtml = '';
+  if (p.ordenId && puedeLlenar && esMiAsignacion) {
+    if (esAsignacionPendiente) {
+      actionButtonsHtml += `
+        <button class="btn-primary" onclick="this.closest('.modal-overlay').remove(); window.iniciarReporteDesdeAsignacion('${p.ordenId}', '${bitacoraId}')" style="margin-right:0.5rem; background:#8b5cf6; border-color:#8b5cf6; color:white; box-shadow:0 2px 4px rgba(139, 92, 246, 0.3);">
+          <i data-lucide="file-signature" class="btn-icon" style="width:14px; height:14px;"></i> Llenar Bitácora
+        </button>
+      `;
+    } else {
+      actionButtonsHtml += `
+        <button class="btn-secondary-flex" onclick="this.closest('.modal-overlay').remove(); window.editarBitacora('${p.ordenId}', '${bitacoraId}')" style="margin-right:0.5rem;">
+          <i data-lucide="edit" class="btn-icon" style="width:14px; height:14px;"></i> Editar Avance
+        </button>
+      `;
+    }
+  }
+
   if (esSupervisorOrAdmin && p.ordenId) {
     if (esAsignacionPendiente) {
       actionButtonsHtml += `

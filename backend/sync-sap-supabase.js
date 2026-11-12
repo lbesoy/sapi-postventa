@@ -674,12 +674,104 @@ async function main() {
       }
     };
     
-    if (argModulo === 'all' || argModulo === 'clientes') await runTask('clientes', syncClientes);
-    if (argModulo === 'all' || argModulo === 'refacciones') await runTask('refacciones', syncRefacciones);
-    if (argModulo === 'all' || argModulo === 'sitios') await runTask('sitios', syncSitios);
-    if (argModulo === 'all' || argModulo === 'tecnicos') await runTask('tecnicos', syncTecnicos);
-    if (argModulo === 'all' || argModulo === 'cotizaciones') await runTask('cotizaciones', syncCotizaciones);
-    if (argModulo === 'all' || argModulo === 'pedidos') await runTask('pedidos', syncPedidos);
+    const isDeltaMode = process.argv.includes('--delta') || argModulo === 'delta';
+
+    if (isDeltaMode) {
+      log('⚡ Ejecutando Sincronización Incremental (Delta Sync)...');
+      let sinceDate = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      try {
+        const supaCfg = await axios.get(`${SUPABASE_URL}/rest/v1/config?id=eq.sap_last_delta_sync`, {
+          headers: {
+            'apikey': SUPABASE_KEY,
+            'Authorization': `Bearer ${SUPABASE_KEY}`
+          }
+        });
+        const lastTs = supaCfg.data?.[0]?.data?.timestamp;
+        if (lastTs && !isNaN(new Date(lastTs).getTime())) {
+          sinceDate = new Date(lastTs);
+          log(`ℹ️ Última sincronización delta detectada: ${sinceDate.toLocaleString('es-MX')}`);
+        }
+      } catch (eC) {}
+
+      const isoDateStr = sinceDate.toISOString().split('T')[0];
+      log(`🔎 Consultando registros modificados a partir de: ${isoDateStr}`);
+
+      // Delta Cotizaciones
+      await runTask('cotizaciones_delta', async () => {
+        const filter = `Cancelled eq 'tNO' and (DocDate ge '${isoDateStr}' or UpdateDate ge '${isoDateStr}')`;
+        const r = await sapApi.get(`${SAP_URL}/Quotations?$select=DocNum,DocDate,DocTotal,CardName,Cancelled,UpdateDate&$filter=${encodeURIComponent(filter)}&$orderby=DocEntry desc`, {
+          headers: { 'Prefer': 'odata.maxpagesize=200' },
+          timeout: 20000
+        });
+        const cots = (r.data?.value || []).map(q => ({
+          numero_cotizacion: (q.DocNum || '').toString(),
+          fecha: parseSapDate(q.DocDate),
+          monto: q.DocTotal !== undefined ? Number(q.DocTotal) : null,
+          cliente: q.CardName || null
+        })).filter(x => x.numero_cotizacion);
+        if (cots.length > 0) {
+          const n = await upsertSupabase('cotizaciones_sap', cots);
+          log(`✅ Delta Cotizaciones: ${n} registros actualizados.`);
+        } else {
+          log(`ℹ️ Delta Cotizaciones: Sin cambios recientes.`);
+        }
+      });
+
+      // Delta Pedidos
+      await runTask('pedidos_delta', async () => {
+        const filter = `Cancelled eq 'tNO' and (DocDate ge '${isoDateStr}' or UpdateDate ge '${isoDateStr}')`;
+        const r = await sapApi.get(`${SAP_URL}/Orders?$select=DocNum,DocDate,DocDueDate,DocTotal,DocCurrency,CardCode,CardName,SalesPersonCode,Cancelled,UpdateDate&$filter=${encodeURIComponent(filter)}&$orderby=DocEntry desc`, {
+          headers: { 'Prefer': 'odata.maxpagesize=200' },
+          timeout: 20000
+        });
+        const peds = (r.data?.value || []).map(q => ({
+          numero_pedido: (q.DocNum || '').toString(),
+          fecha: parseSapDate(q.DocDate),
+          fecha_entrega: parseSapDate(q.DocDueDate),
+          monto: q.DocTotal !== undefined ? Number(q.DocTotal) : null,
+          moneda: q.DocCurrency || null,
+          cliente_id: q.CardCode || null,
+          cliente_nombre: q.CardName || null,
+          vendedor: q.SalesPersonCode ? q.SalesPersonCode.toString() : null
+        })).filter(x => x.numero_pedido);
+        if (peds.length > 0) {
+          const n = await upsertSupabase('pedidos_sap', peds);
+          log(`✅ Delta Pedidos: ${n} registros actualizados.`);
+        } else {
+          log(`ℹ️ Delta Pedidos: Sin cambios recientes.`);
+        }
+      });
+
+      // Guardar metadata en Supabase
+      try {
+        await axios.post(
+          `${SUPABASE_URL}/rest/v1/config`,
+          {
+            id: 'sap_last_delta_sync',
+            data: {
+              timestamp: new Date().toISOString(),
+              duracion_ms: Date.now() - inicio
+            }
+          },
+          {
+            headers: {
+              'apikey': SUPABASE_KEY,
+              'Authorization': `Bearer ${SUPABASE_KEY}`,
+              'Content-Type': 'application/json',
+              'Prefer': 'resolution=merge-duplicates,return=minimal'
+            }
+          }
+        );
+      } catch (eMeta) {}
+
+    } else {
+      if (argModulo === 'all' || argModulo === 'clientes') await runTask('clientes', syncClientes);
+      if (argModulo === 'all' || argModulo === 'refacciones') await runTask('refacciones', syncRefacciones);
+      if (argModulo === 'all' || argModulo === 'sitios') await runTask('sitios', syncSitios);
+      if (argModulo === 'all' || argModulo === 'tecnicos') await runTask('tecnicos', syncTecnicos);
+      if (argModulo === 'all' || argModulo === 'cotizaciones') await runTask('cotizaciones', syncCotizaciones);
+      if (argModulo === 'all' || argModulo === 'pedidos') await runTask('pedidos', syncPedidos);
+    }
 
     const seg = ((Date.now() - inicio) / 1000).toFixed(1);
     log('═══════════════════════════════════════════');

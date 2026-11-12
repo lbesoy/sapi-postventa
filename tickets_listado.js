@@ -647,6 +647,12 @@ function actualizarFiltrosPersonal() {
     if (window.actualizarUITipoFilter) {
       window.actualizarUITipoFilter(sortedTipos);
     }
+    if (window.actualizarUIOrdenSupervisorFilter) {
+      window.actualizarUIOrdenSupervisorFilter();
+    }
+    if (window.actualizarUIOrdenTipoFilter) {
+      window.actualizarUIOrdenTipoFilter();
+    }
   } catch (error) {
     console.error('Error al actualizar filtros de personal:', error);
   }

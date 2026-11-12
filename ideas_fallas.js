@@ -42,27 +42,30 @@ function renderIfArchivosPreview() {
 }
 window.renderIfArchivosPreview = renderIfArchivosPreview;
 
-window.eliminarIfArchivoTemp = function(idx) {
+function eliminarIfArchivoTemp(idx) {
   if (typeof document === "undefined") return;
   if (idx > -1 && idx < ifArchivosAdjuntosTemp.length) {
     ifArchivosAdjuntosTemp.splice(idx, 1);
     renderIfArchivosPreview();
   }
-};
+}
+window.eliminarIfArchivoTemp = eliminarIfArchivoTemp;
 
-window.handleIfFilesSelect = function(e) {
+function handleIfFilesSelect(e) {
   if (typeof document === "undefined") return;
   const files = Array.from(e.target.files || []);
   procesarFilesIf(files);
   e.target.value = '';
-};
+}
+window.handleIfFilesSelect = handleIfFilesSelect;
 
-window.handleIfFilesDrop = function(e) {
+function handleIfFilesDrop(e) {
   if (typeof document === "undefined") return;
   e.preventDefault();
   const files = Array.from(e.dataTransfer.files || []);
   procesarFilesIf(files);
-};
+}
+window.handleIfFilesDrop = handleIfFilesDrop;
 
 function procesarFilesIf(files) {
   if (typeof document === "undefined") return;
@@ -92,7 +95,7 @@ function procesarFilesIf(files) {
   }
 };
 
-window.abrirModalResolucionIdeaFalla = function(id) {
+function abrirModalResolucionIdeaFalla(id) {
   if (typeof document === "undefined") return;
   const item = ideasFallasDb.find(x => x.id === id);
   if (!item) return;
@@ -106,18 +109,20 @@ window.abrirModalResolucionIdeaFalla = function(id) {
   if (modalOverlay) modalOverlay.classList.add('open');
   document.body.style.overflow = 'hidden';
   if (window.lucide) lucide.createIcons();
-};
+}
+window.abrirModalResolucionIdeaFalla = abrirModalResolucionIdeaFalla;
 
-window.cerrarModalResolucionIdeaFalla = function(e) {
+function cerrarModalResolucionIdeaFalla(e) {
   if (typeof document === "undefined") return;
   const modalOverlay = document.getElementById('modal-resolucion-idea-falla-overlay');
   if (e && (e.target === modalOverlay || e.target?.classList?.contains('modal-overlay'))) return;
   if (modalOverlay) modalOverlay.classList.remove('open');
   document.body.style.overflow = '';
   renderIdeasFallas();
-};
+}
+window.cerrarModalResolucionIdeaFalla = cerrarModalResolucionIdeaFalla;
 
-window.guardarResolucionIdeaFalla = async function(e) {
+async function guardarResolucionIdeaFalla(e) {
   if (typeof document === "undefined") return;
   if (e) e.preventDefault();
 
@@ -428,7 +433,7 @@ async function eliminarIdeaFalla(id) {
   }
 }
 
-window.filtrarIdeaFallaPorKpi = function(tipo, val) {
+function filtrarIdeaFallaPorKpi(tipo, val) {
   if (typeof document === "undefined") return;
   const elTipo = document.getElementById('filtro-tipo-idea-falla');
   const elEstado = document.getElementById('filtro-estado-idea-falla');
@@ -446,7 +451,8 @@ window.filtrarIdeaFallaPorKpi = function(tipo, val) {
   }
   
   renderIdeasFallas();
-};
+}
+window.filtrarIdeaFallaPorKpi = filtrarIdeaFallaPorKpi;
 
 function renderIdeasFallas() {
   if (typeof document === "undefined") return;
@@ -469,6 +475,12 @@ function renderIdeasFallas() {
 
   const kpiPendientes = document.getElementById('kpi-if-pendientes');
   if (kpiPendientes) kpiPendientes.textContent = pendientesCount;
+
+  const tabBadgeIdeas = document.getElementById('tab-badge-pref-ideas');
+  if (tabBadgeIdeas) {
+    tabBadgeIdeas.textContent = pendientesCount;
+    tabBadgeIdeas.style.display = pendientesCount > 0 ? 'inline-block' : 'none';
+  }
 
   const kpiCompletados = document.getElementById('kpi-if-completados');
   if (kpiCompletados) kpiCompletados.textContent = completadosCount;
@@ -766,16 +778,17 @@ async function cambiarPrioridadIdeaFalla(id, nuevaPrioridad) {
 // --- Drag & Drop Prioritization ---
 let draggedId = null;
 
-window.handleDragStart = function(e, id) {
+function handleDragStart(e, id) {
   if (typeof document === "undefined") return;
   const isSuperadmin = (currentSession && currentSession.viewMode === 'superadmin');
   if (!isSuperadmin) return;
   draggedId = id;
   e.dataTransfer.effectAllowed = 'move';
   e.dataTransfer.setData('text/plain', id);
-};
+}
+window.handleDragStart = handleDragStart;
 
-window.handleDragOver = function(e) {
+function handleDragOver(e) {
   if (typeof document === "undefined") return;
   const isSuperadmin = (currentSession && currentSession.viewMode === 'superadmin');
   if (!isSuperadmin) return false;
@@ -784,23 +797,26 @@ window.handleDragOver = function(e) {
   }
   e.dataTransfer.dropEffect = 'move';
   return false;
-};
+}
+window.handleDragOver = handleDragOver;
 
-window.handleDragEnter = function(e, row) {
+function handleDragEnter(e, row) {
   if (typeof document === "undefined") return;
   const isSuperadmin = (currentSession && currentSession.viewMode === 'superadmin');
   if (!isSuperadmin) return;
   row.style.borderTop = '2px solid var(--accent)';
-};
+}
+window.handleDragEnter = handleDragEnter;
 
-window.handleDragLeave = function(e, row) {
+function handleDragLeave(e, row) {
   if (typeof document === "undefined") return;
   const isSuperadmin = (currentSession && currentSession.viewMode === 'superadmin');
   if (!isSuperadmin) return;
   row.style.borderTop = '';
-};
+}
+window.handleDragLeave = handleDragLeave;
 
-window.handleDrop = async function(e, targetId) {
+async function handleDrop(e, targetId) {
   if (typeof document === "undefined") return;
   const isSuperadmin = (currentSession && currentSession.viewMode === 'superadmin');
   if (!isSuperadmin) return;

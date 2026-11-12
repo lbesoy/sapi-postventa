@@ -1,6 +1,8 @@
 const express = require('express');
 const cors = require('cors');
 const axios = require('axios');
+const path = require('path');
+require('dotenv').config({ path: path.join(__dirname, '.env') });
 require('dotenv').config();
 
 const app = express();
@@ -715,6 +717,186 @@ app.get('/api/sap/pedidos/:docNum/sync', ensureSAPConnection, async (req, res) =
     }
 });
 
+// Endpoint para sincronización incremental (Delta Sync) de registros modificados recientemente (< 800ms)
+app.get('/api/sap/delta-sync', ensureSAPConnection, async (req, res) => {
+    const inicio = Date.now();
+    const modulosReq = (req.query.modulos || 'cotizaciones,pedidos,refacciones,clientes').split(',');
+
+    let sinceDate;
+    if (req.query.since) {
+        const parsed = Number(req.query.since);
+        sinceDate = !isNaN(parsed) ? new Date(parsed) : new Date(req.query.since);
+    }
+    if (!sinceDate || isNaN(sinceDate.getTime())) {
+        sinceDate = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    }
+
+    const isoDateStr = sinceDate.toISOString().split('T')[0];
+
+    const resultado = {
+        ok: true,
+        since: sinceDate.toISOString(),
+        cambios: { cotizaciones: 0, pedidos: 0, refacciones: 0, clientes: 0 },
+        items: {}
+    };
+
+    try {
+        // 1. Cotizaciones modificadas recientemente
+        if (modulosReq.includes('all') || modulosReq.includes('cotizaciones')) {
+            try {
+                const filter = `Cancelled eq 'tNO' and (DocDate ge '${isoDateStr}' or UpdateDate ge '${isoDateStr}')`;
+                const r = await sapApi.get(`${SAP_URL}/Quotations?$select=DocNum,DocDate,DocTotal,CardName,Cancelled,UpdateDate&$filter=${encodeURIComponent(filter)}&$orderby=DocEntry desc`, {
+                    headers: { 'Prefer': 'odata.maxpagesize=200' },
+                    timeout: 15000
+                });
+                const cots = (r.data?.value || []).map(q => ({
+                    numero_cotizacion: (q.DocNum || '').toString(),
+                    fecha: parseSapDate(q.DocDate),
+                    monto: q.DocTotal !== undefined ? Number(q.DocTotal) : null,
+                    cliente: q.CardName || null
+                })).filter(x => x.numero_cotizacion);
+
+                if (cots.length > 0) {
+                    await upsertSupa('cotizaciones_sap', cots);
+                }
+                resultado.cambios.cotizaciones = cots.length;
+                resultado.items.cotizaciones = cots;
+            } catch (errCot) {
+                console.warn('[DeltaSync] Advertencia en cotizaciones:', errCot.message);
+                resultado.cotizaciones_error = errCot.message;
+            }
+        }
+
+        // 2. Pedidos modificados recientemente
+        if (modulosReq.includes('all') || modulosReq.includes('pedidos')) {
+            try {
+                const filter = `Cancelled eq 'tNO' and (DocDate ge '${isoDateStr}' or UpdateDate ge '${isoDateStr}')`;
+                const r = await sapApi.get(`${SAP_URL}/Orders?$select=DocNum,DocDate,DocDueDate,DocTotal,DocCurrency,CardCode,CardName,SalesPersonCode,Cancelled,UpdateDate&$filter=${encodeURIComponent(filter)}&$orderby=DocEntry desc`, {
+                    headers: { 'Prefer': 'odata.maxpagesize=200' },
+                    timeout: 15000
+                });
+                const peds = (r.data?.value || []).map(q => ({
+                    numero_pedido: (q.DocNum || '').toString(),
+                    fecha: parseSapDate(q.DocDate),
+                    fecha_entrega: parseSapDate(q.DocDueDate),
+                    monto: q.DocTotal !== undefined ? Number(q.DocTotal) : null,
+                    moneda: q.DocCurrency || null,
+                    cliente_id: q.CardCode || null,
+                    cliente_nombre: q.CardName || null,
+                    vendedor: q.SalesPersonCode ? q.SalesPersonCode.toString() : null
+                })).filter(x => x.numero_pedido);
+
+                if (peds.length > 0) {
+                    await upsertSupa('pedidos_sap', peds);
+                }
+                resultado.cambios.pedidos = peds.length;
+                resultado.items.pedidos = peds;
+            } catch (errPed) {
+                console.warn('[DeltaSync] Advertencia en pedidos:', errPed.message);
+                resultado.pedidos_error = errPed.message;
+            }
+        }
+
+        // 3. Refacciones modificadas recientemente
+        if (modulosReq.includes('all') || modulosReq.includes('refacciones')) {
+            try {
+                const filter = `UpdateDate ge '${isoDateStr}'`;
+                const r = await sapApi.get(`${SAP_URL}/Items?$select=ItemCode,ItemName,ItemsGroupCode,U_MARCA,OnHand,UpdateDate&$filter=${encodeURIComponent(filter)}`, {
+                    headers: { 'Prefer': 'odata.maxpagesize=200' },
+                    timeout: 15000
+                });
+                const refs = (r.data?.value || []).map(x => {
+                    const idVal = x.ItemCode || null;
+                    const origen = (idVal && (idVal.endsWith('N') || idVal.endsWith('n'))) ? 'Nacional' : 'Importado';
+                    return {
+                        id: idVal,
+                        codigo: idVal || '',
+                        descripcion: x.ItemName || '',
+                        precio: 0,
+                        moneda: 'MXN',
+                        stock: parseInt(x.OnHand) || 0,
+                        custom_data: {
+                            marca: x.U_MARCA || 'N/A',
+                            grupo: '',
+                            ItmsGrpCod: x.ItemsGroupCode,
+                            origen: origen,
+                            nombre: x.ItemName || ''
+                        }
+                    };
+                }).filter(x => x.id);
+
+                if (refs.length > 0) {
+                    await upsertSupa('refacciones', refs);
+                }
+                resultado.cambios.refacciones = refs.length;
+                resultado.items.refacciones = refs;
+            } catch (errRef) {
+                console.warn('[DeltaSync] Advertencia en refacciones:', errRef.message);
+                resultado.refacciones_error = errRef.message;
+            }
+        }
+
+        // 4. Clientes modificados recientemente
+        if (modulosReq.includes('all') || modulosReq.includes('clientes')) {
+            try {
+                const filter = `CardType eq 'cCustomer' and UpdateDate ge '${isoDateStr}'`;
+                const r = await sapApi.get(`${SAP_URL}/BusinessPartners?$select=CardCode,CardName,FederalTaxID,EmailAddress,Phone1,Balance,OrdersBal,UpdateDate&$filter=${encodeURIComponent(filter)}`, {
+                    headers: { 'Prefer': 'odata.maxpagesize=100' },
+                    timeout: 15000
+                });
+                const clis = (r.data?.value || []).map(bp => ({
+                    id: bp.CardCode || null,
+                    nombre: bp.CardName || '',
+                    rfc: bp.FederalTaxID || '',
+                    email: bp.EmailAddress || '',
+                    telefono: bp.Phone1 || '',
+                    id_fiscal: bp.FederalTaxID || ''
+                })).filter(x => x.id);
+
+                if (clis.length > 0) {
+                    await upsertSupa('clientes', clis);
+                }
+                resultado.cambios.clientes = clis.length;
+                resultado.items.clientes = clis;
+            } catch (errCli) {
+                console.warn('[DeltaSync] Advertencia en clientes:', errCli.message);
+                resultado.clientes_error = errCli.message;
+            }
+        }
+
+        resultado.duracion_ms = Date.now() - inicio;
+        resultado.timestamp = new Date().toISOString();
+
+        try {
+            await axios.post(
+                `${SUPABASE_URL_SRV}/rest/v1/config`,
+                {
+                    id: 'sap_last_delta_sync',
+                    data: {
+                        timestamp: resultado.timestamp,
+                        duracion_ms: resultado.duracion_ms,
+                        cambios: resultado.cambios
+                    }
+                },
+                {
+                    headers: {
+                        'apikey': SUPABASE_KEY_SRV,
+                        'Authorization': `Bearer ${SUPABASE_KEY_SRV}`,
+                        'Content-Type': 'application/json',
+                        'Prefer': 'resolution=merge-duplicates,return=minimal'
+                    }
+                }
+            );
+        } catch (eCfg) {}
+
+        console.log(`⚡ [DeltaSync] Completado en ${resultado.duracion_ms}ms:`, resultado.cambios);
+        res.json(resultado);
+    } catch (err) {
+        console.error('Error en delta-sync:', err);
+        res.status(500).json({ ok: false, error: err.message, duracion_ms: Date.now() - inicio });
+    }
+});
+
 // Endpoint para ver la IP pública del servidor
 app.get('/api/myip', async (req, res) => {
     try {
@@ -759,7 +941,6 @@ app.get('/api/sap/health', async (req, res) => {
 
 // Local endpoints to emulate Vercel serverless trigger-sync and sync-status
 const { exec } = require('child_process');
-const path = require('path');
 
 let localSyncStatus = {
     id: 1,

@@ -395,3 +395,47 @@ CREATE POLICY "Permitir delete a usuarios autenticados en levantamientos"
 -- Trigger to automatically update updated_at column (optional but good practice)
 -- Assuming the function update_modified_column() exists, if not we skip it. 
 -- In Eurorep it seems they rely on app logic for dates, so I won't add a trigger to keep it consistent with other tables.
+
+-- 21. TABLES: Catálogo y Tarifas Preestablecidas del Cotizador Interno
+CREATE TABLE IF NOT EXISTS public.cotizador_tarifas_cuadrilla (
+    num_tecnicos INTEGER PRIMARY KEY,
+    titulo TEXT NOT NULL,
+    tarifa_externo NUMERIC(10, 2) NOT NULL,
+    costo_eurorep NUMERIC(10, 2) NOT NULL,
+    tarifa_socio NUMERIC(10, 2) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.cotizador_tarifas_hospedaje (
+    num_personas INTEGER PRIMARY KEY,
+    distribucion_sugerida TEXT NOT NULL,
+    tarifa_noche NUMERIC(10, 2) NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.cotizador_descuentos (
+    tipo_cliente TEXT PRIMARY KEY,
+    descuento_mo NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    descuento_viaticos NUMERIC(5, 2) NOT NULL DEFAULT 0,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.cotizador_parametros (
+    clave TEXT PRIMARY KEY,
+    valor NUMERIC(10, 2) NOT NULL,
+    unidad TEXT NOT NULL,
+    partida_sap TEXT,
+    descripcion TEXT,
+    updated_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+ALTER TABLE public.cotizador_tarifas_cuadrilla ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cotizador_tarifas_hospedaje ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cotizador_descuentos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.cotizador_parametros ENABLE ROW LEVEL SECURITY;
+
+CREATE POLICY "Permitir todo cuadrillas" ON public.cotizador_tarifas_cuadrilla FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Permitir todo hospedaje" ON public.cotizador_tarifas_hospedaje FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Permitir todo descuentos" ON public.cotizador_descuentos FOR ALL USING (true) WITH CHECK (true);
+CREATE POLICY "Permitir todo parametros" ON public.cotizador_parametros FOR ALL USING (true) WITH CHECK (true);
+

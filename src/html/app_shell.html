@@ -209,6 +209,32 @@
           }
         };
       }
+
+      if (typeof window.cambiarTabConfig !== 'function') {
+        window.cambiarTabConfig = function(tabId) {
+          try { if (typeof localStorage !== 'undefined') localStorage.setItem('eurorep_active_config_tab', tabId); } catch (e) {}
+          var validTabs = ['empresa', 'cotizador', 'usuarios', 'permisos', 'integraciones'];
+          validTabs.forEach(function(t) {
+            var b = document.getElementById('btn-cfg-tab-' + t);
+            var p = document.getElementById('cfg-panel-' + t);
+            if (b) { if (t === tabId) b.classList.add('active'); else b.classList.remove('active'); }
+            if (p) { p.style.display = (t === tabId) ? 'block' : 'none'; if (t === tabId) p.classList.add('active'); else p.classList.remove('active'); }
+          });
+        };
+      }
+
+      if (typeof window.cambiarTabPreferencias !== 'function') {
+        window.cambiarTabPreferencias = function(tabId) {
+          try { if (typeof localStorage !== 'undefined') localStorage.setItem('eurorep_active_pref_tab', tabId); } catch (e) {}
+          var validTabs = ['cuenta', 'manuales', 'ideas', 'herramientas'];
+          validTabs.forEach(function(t) {
+            var b = document.getElementById('btn-pref-tab-' + t);
+            var p = document.getElementById('pref-panel-' + t);
+            if (b) { if (t === tabId) b.classList.add('active'); else b.classList.remove('active'); }
+            if (p) { p.style.display = (t === tabId) ? 'block' : 'none'; if (t === tabId) p.classList.add('active'); else p.classList.remove('active'); }
+          });
+        };
+      }
     })();
   </script>
 
@@ -1013,7 +1039,7 @@
         "servicios_programados.js?v=1",
         "tickets_listado.js?v=436",
         "tickets_form.js?v=435",
-        "tickets_detalle.js?v=439",
+        "tickets_detalle.js?v=440",
         "app_migrations.js?v=435",
         "app.js?v=436",
         "dashboard.js?v=1",
@@ -1024,8 +1050,8 @@
         "telemetria.js?v=1",
         "automatizaciones.js?v=1",
         "resumen_semanal.js?v=1",
-        "ideas_fallas.js?v=1",
-        "preferencias.js?v=1",
+        "ideas_fallas.js?v=2",
+        "preferencias.js?v=3",
         "sitios_clientes.js?v=1",
         "clientes.js?v=435",
         "maquinaria.js?v=435",
@@ -1034,7 +1060,7 @@
         "kits.js?v=1",
         "juntas.js?v=1",
         "depurador_tickets.js?v=2",
-        "depurador_ordenes.js?v=2",
+        "depurador_ordenes.js?v=3",
         "envios.js?v=1",
         "asignacion_tecnicos.js?v=1",
         "rentas.js?v=12",

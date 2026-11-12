@@ -209,6 +209,32 @@
           }
         };
       }
+
+      if (typeof window.cambiarTabConfig !== 'function') {
+        window.cambiarTabConfig = function(tabId) {
+          try { if (typeof localStorage !== 'undefined') localStorage.setItem('eurorep_active_config_tab', tabId); } catch (e) {}
+          var validTabs = ['empresa', 'cotizador', 'usuarios', 'permisos', 'integraciones'];
+          validTabs.forEach(function(t) {
+            var b = document.getElementById('btn-cfg-tab-' + t);
+            var p = document.getElementById('cfg-panel-' + t);
+            if (b) { if (t === tabId) b.classList.add('active'); else b.classList.remove('active'); }
+            if (p) { p.style.display = (t === tabId) ? 'block' : 'none'; if (t === tabId) p.classList.add('active'); else p.classList.remove('active'); }
+          });
+        };
+      }
+
+      if (typeof window.cambiarTabPreferencias !== 'function') {
+        window.cambiarTabPreferencias = function(tabId) {
+          try { if (typeof localStorage !== 'undefined') localStorage.setItem('eurorep_active_pref_tab', tabId); } catch (e) {}
+          var validTabs = ['cuenta', 'manuales', 'ideas', 'herramientas'];
+          validTabs.forEach(function(t) {
+            var b = document.getElementById('btn-pref-tab-' + t);
+            var p = document.getElementById('pref-panel-' + t);
+            if (b) { if (t === tabId) b.classList.add('active'); else b.classList.remove('active'); }
+            if (p) { p.style.display = (t === tabId) ? 'block' : 'none'; if (t === tabId) p.classList.add('active'); else p.classList.remove('active'); }
+          });
+        };
+      }
     })();
   </script>
 
@@ -1367,9 +1393,200 @@
             <div class="servicios-header-bar">
               <h2 class="desktop-only-heading">Todas las Órdenes</h2>
               <div class="servicios-actions-row">
-                <div class="search-bar mobile-search-bar">
+                <div class="ord-filters-dropdowns" style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                  <!-- Tipo Filter Dropdown -->
+                  <div class="tipo-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-tipo-filter" onclick="window.toggleOrdenTipoFilterMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="tag" style="width: 14px; height: 14px; flex-shrink: 0;"></i>
+                      <span id="label-ord-tipo-filter" style="font-weight: 500;">Todos los Tipos</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-tipo-filter" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: 280px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px -5px rgba(0,0,0,0.18); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Tipo de Servicio</span>
+                        <button type="button" onclick="window.setOrdenTipoFilter('')" style="background: none; border: none; color: var(--accent); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Limpiar</button>
+                      </div>
+                      <div id="ord-tipo-filter-options-list" style="display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto; padding-right: 2px;">
+                        <!-- Opciones de tipo dinámicas -->
+                      </div>
+                    </div>
+                    <select id="filter-ord-tipo" onchange="window.filtrarOrdenes('servicios')" style="display: none;">
+                      <option value="">Todos los Tipos</option>
+                    </select>
+                  </div>
+
+                  <!-- Supervisor / Responsable Filter Dropdown -->
+                  <div class="sup-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-sup-filter" onclick="window.toggleOrdenSupervisorFilterMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="user" style="width: 14px; height: 14px; flex-shrink: 0;"></i>
+                      <span id="label-ord-sup-filter" style="font-weight: 500;">Cualquier Supervisor</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-sup-filter" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: 280px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px -5px rgba(0,0,0,0.18); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Supervisor / Responsable</span>
+                        <button type="button" onclick="window.setOrdenSupervisorFilter('')" style="background: none; border: none; color: var(--accent); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Limpiar</button>
+                      </div>
+                      <div id="ord-sup-filter-options-list" style="display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto; padding-right: 2px;">
+                        <!-- Opciones de supervisor dinámicas -->
+                      </div>
+                    </div>
+                    <select id="filter-ord-supervisor" onchange="window.filtrarOrdenes('servicios')" style="display: none;">
+                      <option value="">Cualquier Supervisor</option>
+                    </select>
+                  </div>
+
+                  <!-- Antigüedad Filter Dropdown -->
+                  <div class="antiguedad-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-antiguedad-filter" onclick="window.toggleOrdenAntiguedadFilterMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="clock" style="width: 14px; height: 14px; flex-shrink: 0;"></i>
+                      <span id="label-ord-antiguedad-filter">Antigüedad</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-antiguedad-filter" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; min-width: 230px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.15); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Rango de Días</span>
+                        <button type="button" onclick="window.setOrdenAntiguedadFilter('')" style="background: none; border: none; color: var(--accent); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Limpiar</button>
+                      </div>
+                      <div style="display: flex; gap: 3px; background: var(--bg-hover); padding: 3px; border-radius: 6px; margin-bottom: 0.5rem;">
+                        <button type="button" id="tab-ord-antiguedad-mod" class="ord-antiguedad-mode-btn" onclick="window.cambiarModoOrdenAntiguedad('mod')" style="flex: 1; padding: 0.3rem 0.4rem; font-size: 0.75rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: var(--bg-card); color: var(--accent); box-shadow: var(--shadow-sm); transition: all 0.15s;">Última Modif.</button>
+                        <button type="button" id="tab-ord-antiguedad-crea" class="ord-antiguedad-mode-btn" onclick="window.cambiarModoOrdenAntiguedad('crea')" style="flex: 1; padding: 0.3rem 0.4rem; font-size: 0.75rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: var(--text-muted); transition: all 0.15s;">Creación</button>
+                      </div>
+                      <div style="display: flex; flex-direction: column; gap: 2px;">
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="" onclick="window.setOrdenAntiguedadRango('')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: var(--bg-hover); color: var(--accent); font-size: 0.8rem; font-weight: 600; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>Todas las fechas</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px;" class="ord-antiguedad-check"></i>
+                        </button>
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="1_7" onclick="window.setOrdenAntiguedadRango('1_7')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>1 a 7 días</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-antiguedad-check"></i>
+                        </button>
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="8_15" onclick="window.setOrdenAntiguedadRango('8_15')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>8 a 15 días</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-antiguedad-check"></i>
+                        </button>
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="gt_15" onclick="window.setOrdenAntiguedadRango('gt_15')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>Más de 15 días</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-antiguedad-check"></i>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Sort Dropdown -->
+                  <div class="sort-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-sort" onclick="window.toggleOrdenSortMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="arrow-up-down" style="width: 14px; height: 14px; flex-shrink: 0; color: var(--accent);"></i>
+                      <span id="label-ord-sort" style="font-weight: 500;">Folio (Mayor)</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-sort" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; min-width: 260px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px -5px rgba(0,0,0,0.18); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Ordenar por</span>
+                        <div style="display: flex; gap: 2px; background: var(--bg-hover); padding: 2px; border-radius: 6px;">
+                          <button type="button" id="btn-ord-sort-dir-desc" onclick="window.setOrdenSortDirection('desc')" style="padding: 0.2rem 0.45rem; font-size: 0.72rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: var(--bg-card); color: var(--accent); box-shadow: var(--shadow-sm); transition: all 0.15s;">↓ Desc</button>
+                          <button type="button" id="btn-ord-sort-dir-asc" onclick="window.setOrdenSortDirection('asc')" style="padding: 0.2rem 0.45rem; font-size: 0.72rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: var(--text-muted); transition: all 0.15s;">↑ Asc</button>
+                        </div>
+                      </div>
+                      <div style="display: flex; flex-direction: column; gap: 2px; max-height: 290px; overflow-y: auto; padding-right: 2px;">
+                        <button type="button" class="ord-sort-opt-row" data-col="id" onclick="window.seleccionarColumnaOrdenServicio('id')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: var(--bg-hover); color: var(--accent); font-size: 0.8rem; font-weight: 600; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="hash" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Folio</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">Mayor a Menor</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="fecha-mod" onclick="window.seleccionarColumnaOrdenServicio('fecha-mod')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="clock" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Última Modif.</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">Más reciente</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="fecha" onclick="window.seleccionarColumnaOrdenServicio('fecha')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="calendar" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Fecha Creación</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">Más reciente</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="cliente" onclick="window.seleccionarColumnaOrdenServicio('cliente')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="building" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Cliente</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="tecnico" onclick="window.seleccionarColumnaOrdenServicio('tecnico')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="user" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Responsables</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="tipo" onclick="window.seleccionarColumnaOrdenServicio('tipo')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="tag" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Tipo</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="estado" onclick="window.seleccionarColumnaOrdenServicio('estado')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="activity" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Estado</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="modelo" onclick="window.seleccionarColumnaOrdenServicio('modelo')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="truck" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Modelo</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="ubicacion" onclick="window.seleccionarColumnaOrdenServicio('ubicacion')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="map-pin" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Ubicación</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="search-bar mobile-search-bar" style="margin:0; min-width:180px; max-width:240px;">
                   <i data-lucide="search" class="search-icon"></i>
-                  <input type="text" id="search-servicios" placeholder="Buscar por Folio, Ticket, Cliente, Ubicación..." oninput="debouncedFiltrarOrdenes('servicios')" autocomplete="off" />
+                  <input type="text" id="search-servicios" placeholder="Buscar orden..." oninput="debouncedFiltrarOrdenes('servicios')" autocomplete="off" style="height:38px; border-radius:8px;" />
                 </div>
                 <div class="servicios-action-buttons">
                   <button type="button" id="btn-exportar-ordenes-excel" class="btn-secondary btn-exportar-compact" onclick="window.exportarOrdenesAExcel()" title="Exportar lista actual de órdenes de servicio a Excel (.xlsx)">
@@ -2593,8 +2810,49 @@
         <!-- CONFIG VIEW -->
         <div id="view-config" class="view">
 
-          <div class="config-grid">
+          <!-- ENCABEZADO Y PESTAÑAS DE CONFIGURACIÓN -->
+          <div class="config-header-wrapper">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.85rem;">
+              <div>
+                <h2 style="margin: 0; font-size: 1.3rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
+                  <i data-lucide="settings" style="width: 22px; height: 22px; color: var(--accent);"></i>
+                  Configuración del Sistema
+                </h2>
+                <p style="margin: 0.25rem 0 0 0; font-size: 0.82rem; color: var(--text-muted);">
+                  Ajustes generales, catálogo del cotizador interno, gestión de usuarios, matriz de permisos e integraciones
+                </p>
+              </div>
+            </div>
 
+            <!-- Pestañas Principales -->
+            <div class="config-nav-tabs">
+              <button type="button" class="btn-config-tab active" id="btn-cfg-tab-empresa" onclick="window.cambiarTabConfig('empresa')">
+                <i data-lucide="building-2" style="width: 15px; height: 15px;"></i>
+                <span>Empresa</span>
+              </button>
+              <button type="button" class="btn-config-tab" id="btn-cfg-tab-cotizador" onclick="window.cambiarTabConfig('cotizador')">
+                <i data-lucide="calculator" style="width: 15px; height: 15px;"></i>
+                <span>Cotizador Interno</span>
+              </button>
+              <button type="button" class="btn-config-tab" id="btn-cfg-tab-usuarios" onclick="window.cambiarTabConfig('usuarios')">
+                <i data-lucide="users" style="width: 15px; height: 15px;"></i>
+                <span>Usuarios y Empresas</span>
+              </button>
+              <button type="button" class="btn-config-tab" id="btn-cfg-tab-permisos" onclick="window.cambiarTabConfig('permisos')">
+                <i data-lucide="shield-check" style="width: 15px; height: 15px;"></i>
+                <span>Permisos por Rol</span>
+              </button>
+              <button type="button" class="btn-config-tab" id="btn-cfg-tab-integraciones" onclick="window.cambiarTabConfig('integraciones')">
+                <i data-lucide="cloud" style="width: 15px; height: 15px;"></i>
+                <span>Integraciones (OneDrive & SAP)</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- PANELES DE CONTENIDO -->
+
+          <!-- PANEL 1: EMPRESA -->
+          <div id="cfg-panel-empresa" class="config-tab-panel active">
             <!-- Empresa -->
             <div class="config-card" style="grid-column: 1 / -1;">
               <div class="config-card-header">
@@ -2675,10 +2933,869 @@
                   Guardar</button>
               </div>
             </div>
+          </div>
 
-            <!-- Microsoft OneDrive Integration -->
-            <div class="config-card" style="grid-column: 1 / -1;">
+          <!-- PANEL 2: COTIZADOR INTERNO -->
+          <div id="cfg-panel-cotizador" class="config-tab-panel">
+            <!-- Catálogo y Parámetros del Cotizador Interno -->
+            <div class="config-card" style="grid-column: 1 / -1;" id="card-cfg-cotizador">
+              <div class="config-card-header" style="flex-wrap: wrap; gap: 0.75rem; align-items: flex-start;">
+                <div class="config-card-icon" style="background: rgba(139, 92, 246, 0.15); color: #8b5cf6;">
+                  <i data-lucide="calculator"></i>
+                </div>
+                <div style="flex: 1; min-width: 250px;">
+                  <div class="config-card-title" style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                    Catálogo y Valores Preestablecidos del Cotizador Interno
+                    <span class="badge" style="background: #8b5cf6; color: #fff; font-size: 0.7rem; padding: 2px 8px; border-radius: 10px; font-weight: 700;">Tickets & Asistente</span>
+                    <span id="badge-cotizador-sync-status" class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; border: 1px solid rgba(16, 185, 129, 0.3); font-size: 0.72rem; padding: 2px 8px; border-radius: 10px; font-weight: 600; display: inline-flex; align-items: center; gap: 4px;">
+                      <i data-lucide="cloud-check" style="width: 12px; height: 12px;"></i> Sincronizado en Supabase
+                    </span>
+                  </div>
+                  <div class="config-card-sub" style="margin-top: 4px;">
+                    Configura y audita las tablas maestras de mano de obra por cuadrilla, hospedaje sugerido, viáticos de campo, rendimientos de viaje y políticas de descuento comercial. Los cambios se sincronizan en la tabla <code>config</code> (id: <code>cotizador</code>) de Supabase en tiempo real.
+                  </div>
+                </div>
+                <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center;">
+                  <button type="button" class="btn-secondary" onclick="restablecerConfigCotizador()" title="Restaura los valores por defecto de fábrica" style="font-size: 0.8rem; padding: 0.45rem 0.8rem;">
+                    <i data-lucide="rotate-ccw" class="btn-icon"></i> Restablecer Valores de Fábrica
+                  </button>
+                  <button type="button" class="btn-primary" onclick="guardarConfigCotizador(event)" id="btn-guardar-cotizador-cfg" style="font-size: 0.8rem; padding: 0.45rem 0.9rem; background: #8b5cf6; border-color: #8b5cf6;">
+                    <i data-lucide="save" class="btn-icon"></i> Guardar Catálogo en Supabase
+                  </button>
+                </div>
+              </div>
+
+              <!-- Pestañas del Catálogo (Sub-navegación) -->
+              <div class="cotizador-subtabs-nav" style="display: flex; gap: 0.35rem; border-bottom: 2px solid var(--border); margin-top: 1.25rem; margin-bottom: 1.25rem; overflow-x: auto; padding-bottom: 0;">
+                <button type="button" id="tab-cot-todos-btn" class="tab-btn active" onclick="cambiarSubTabCotizador('todos')" style="display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.95rem; font-weight: 700; font-size: 0.84rem; border: none; background: transparent; border-bottom: 3px solid #8b5cf6; color: #8b5cf6; cursor: pointer; white-space: nowrap;">
+                  <i data-lucide="layers" style="width: 15px; height: 15px;"></i> Ver Catálogo Completo (Tablas)
+                </button>
+                <button type="button" id="tab-cot-viaticos-btn" class="tab-btn" onclick="cambiarSubTabCotizador('viaticos')" style="display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.95rem; font-weight: 600; font-size: 0.84rem; border: none; background: transparent; border-bottom: 3px solid transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap;">
+                  <i data-lucide="compass" style="width: 15px; height: 15px;"></i> Viáticos y Desplazamiento
+                </button>
+                <button type="button" id="tab-cot-cuadrillas-btn" class="tab-btn" onclick="cambiarSubTabCotizador('cuadrillas')" style="display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.95rem; font-weight: 600; font-size: 0.84rem; border: none; background: transparent; border-bottom: 3px solid transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap;">
+                  <i data-lucide="users" style="width: 15px; height: 15px;"></i> Mano de Obra (ZFAC02)
+                </button>
+                <button type="button" id="tab-cot-hospedaje-btn" class="tab-btn" onclick="cambiarSubTabCotizador('hospedaje')" style="display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.95rem; font-weight: 600; font-size: 0.84rem; border: none; background: transparent; border-bottom: 3px solid transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap;">
+                  <i data-lucide="hotel" style="width: 15px; height: 15px;"></i> Tarifas Hospedaje (ZFAC05)
+                </button>
+                <button type="button" id="tab-cot-descuentos-btn" class="tab-btn" onclick="cambiarSubTabCotizador('descuentos')" style="display: flex; align-items: center; gap: 0.4rem; padding: 0.6rem 0.95rem; font-weight: 600; font-size: 0.84rem; border: none; background: transparent; border-bottom: 3px solid transparent; color: var(--text-secondary); cursor: pointer; white-space: nowrap;">
+                  <i data-lucide="percent" style="width: 15px; height: 15px;"></i> Políticas de Descuento
+                </button>
+              </div>
+
+              <!-- SUBTAB 1: TABLA MAESTRA DE VIÁTICOS Y DESPLAZAMIENTO -->
+              <div id="cot-subtab-viaticos" class="cot-subtab-content" style="display: block;">
+                <div style="margin-bottom: 0.75rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+                  <div>
+                    <h4 style="margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                      <i data-lucide="compass" style="width: 16px; height: 16px; color: #8b5cf6;"></i>
+                      Tabla Maestra de Viáticos y Parámetros de Desplazamiento
+                    </h4>
+                    <p style="margin: 2px 0 0 0; font-size: 0.76rem; color: var(--text-muted);">
+                      Valores de referencia para viáticos diarios en campo (ZFAC05), kilometraje (ZFAC10) y cálculo de combustible en Solicitud Clara.
+                    </p>
+                  </div>
+                  <span class="badge" style="background: rgba(59, 130, 246, 0.1); color: #2563eb; font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 8px;">
+                    SAP ZFAC05 / ZFAC10 & Clara
+                  </span>
+                </div>
+
+                <div class="cot-table-wrapper">
+                  <table class="cot-catalog-table">
+                    <thead>
+                      <tr>
+                        <th style="width: 32%;">Concepto / Parámetro Operativo</th>
+                        <th style="width: 18%;">Partida / Destino</th>
+                        <th style="width: 15%;">Unidad</th>
+                        <th style="width: 20%;">Valor Configurado</th>
+                        <th style="width: 15%;">Base Estándar</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; background: rgba(139, 92, 246, 0.12); color: #8b5cf6; flex-shrink: 0;">
+                              <i data-lucide="utensils" style="width: 15px; height: 15px;"></i>
+                            </span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Cuota Alimentos por Día</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Alimentación diaria estándar por técnico en campo</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Viáticos</span></td>
+                        <td style="color: var(--text-secondary); font-size: 0.8rem;">$ MXN / día / téc.</td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuota-alimentos" min="0" step="10" value="550" placeholder="550" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$550.00 MXN</span></td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; background: rgba(59, 130, 246, 0.12); color: #2563eb; flex-shrink: 0;">
+                              <i data-lucide="moon" style="width: 15px; height: 15px;"></i>
+                            </span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Cuota Noche Fuera / Pernocta</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Compensación por noche fuera de base por técnico</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Viáticos</span></td>
+                        <td style="color: var(--text-secondary); font-size: 0.8rem;">$ MXN / noche / téc.</td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuota-noche-fuera" min="0" step="10" value="300" placeholder="300" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$300.00 MXN</span></td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; background: rgba(234, 88, 12, 0.12); color: #ea580c; flex-shrink: 0;">
+                              <i data-lucide="map-pin" style="width: 15px; height: 15px;"></i>
+                            </span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Factor Kilometraje por Defecto</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Tarifa cobrada al cliente por kilómetro recorrido</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(234, 88, 12, 0.12); color: #ea580c; font-weight: 600;">ZFAC10 Kilometraje</span></td>
+                        <td style="color: var(--text-secondary); font-size: 0.8rem;">$ MXN / KM</td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-factor-km" min="0" step="0.5" value="11" placeholder="11.00" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$11.00 / KM</span></td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; background: rgba(16, 185, 129, 0.12); color: #16a34a; flex-shrink: 0;">
+                              <i data-lucide="gauge" style="width: 15px; height: 15px;"></i>
+                            </span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Rendimiento Vehicular</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Rendimiento estimado de vehículos utilitarios Eurorep</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 600;">Solicitud Clara</span></td>
+                        <td style="color: var(--text-secondary); font-size: 0.8rem;">KM / Litro</td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-rendimiento-kml" min="1" step="0.5" value="9" placeholder="9.0" />
+                            <span class="cot-input-suffix">km/l</span>
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">9.0 km/l</span></td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span style="display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 6px; background: rgba(16, 185, 129, 0.12); color: #16a34a; flex-shrink: 0;">
+                              <i data-lucide="fuel" style="width: 15px; height: 15px;"></i>
+                            </span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Precio Gasolina Estimado</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Costo de referencia por litro de combustible en carretera</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 600;">Solicitud Clara</span></td>
+                        <td style="color: var(--text-secondary); font-size: 0.8rem;">$ MXN / Litro</td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-precio-combustible" min="1" step="0.5" value="30" placeholder="30.00" />
+                            <span class="cot-input-suffix">/l</span>
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$30.00 / l</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div style="padding: 0.75rem 1rem; border-radius: 6px; background: rgba(139, 92, 246, 0.05); border: 1px dashed rgba(139, 92, 246, 0.25); font-size: 0.8rem; color: var(--text-secondary); display: flex; align-items: center; gap: 0.6rem; margin-bottom: 1.5rem;">
+                  <i data-lucide="info" style="width: 18px; height: 18px; color: #8b5cf6; flex-shrink: 0;"></i>
+                  <div>Estos parámetros se aplicarán como valores iniciales cada vez que un técnico o administrador abra el Asistente de Cotización en cualquier ticket o genere la Solicitud Clara.</div>
+                </div>
+              </div>
+
+              <!-- SUBTAB 2: TABLA MAESTRA DE MANO DE OBRA (ZFAC02) -->
+              <div id="cot-subtab-cuadrillas" class="cot-subtab-content" style="display: block;">
+                <div style="margin-bottom: 0.75rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+                  <div>
+                    <h4 style="margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                      <i data-lucide="users" style="width: 16px; height: 16px; color: #8b5cf6;"></i>
+                      Tabla Maestra de Mano de Obra por Cuadrilla (Partida ZFAC02)
+                    </h4>
+                    <p style="margin: 2px 0 0 0; font-size: 0.76rem; color: var(--text-muted);">
+                      Tarifas oficiales por jornada diaria (8h). Se calculan según la composición de personal y el tipo de relación comercial.
+                    </p>
+                  </div>
+                  <span class="badge" style="background: rgba(139, 92, 246, 0.1); color: #8b5cf6; font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 8px;">
+                    SAP ZFAC02
+                  </span>
+                </div>
+
+                <div class="cot-table-wrapper">
+                  <table class="cot-catalog-table">
+                    <thead>
+                      <tr>
+                        <th style="width: 12%; text-align: center;">Cuadrilla</th>
+                        <th style="width: 28%;">Composición / Título de la Cuadrilla</th>
+                        <th style="width: 20%;">Tarifa Lista / Externo ($/día)</th>
+                        <th style="width: 20%;">Costo Eurorep ($/día)</th>
+                        <th style="width: 20%;">Tarifa Socio ($/día)</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 700; padding: 3px 8px;">1 Técnico</span>
+                        </td>
+                        <td><input type="text" id="cfg-cot-cuadrilla-titulo-1" value="1 Ingeniero" class="cot-input-text" /></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-ext-1" step="0.01" value="3690.20" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-euro-1" step="0.01" value="2398.63" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-socio-1" step="0.01" value="2767.65" />
+                          </div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 700; padding: 3px 8px;">2 Técnicos</span>
+                        </td>
+                        <td><input type="text" id="cfg-cot-cuadrilla-titulo-2" value="Ingeniero + Auxiliar" class="cot-input-text" /></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-ext-2" step="0.01" value="6642.35" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-euro-2" step="0.01" value="4317.53" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-socio-2" step="0.01" value="4981.76" />
+                          </div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 700; padding: 3px 8px;">3 Técnicos</span>
+                        </td>
+                        <td><input type="text" id="cfg-cot-cuadrilla-titulo-3" value="Ingeniero + 2 Auxiliares" class="cot-input-text" /></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-ext-3" step="0.01" value="9594.52" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-euro-3" step="0.01" value="6236.44" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-socio-3" step="0.01" value="7195.89" />
+                          </div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 700; padding: 3px 8px;">4 Técnicos</span>
+                        </td>
+                        <td><input type="text" id="cfg-cot-cuadrilla-titulo-4" value="Ingeniero + 3 Auxiliares" class="cot-input-text" /></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-ext-4" step="0.01" value="12546.68" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-euro-4" step="0.01" value="8155.34" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-socio-4" step="0.01" value="9410.01" />
+                          </div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 700; padding: 3px 8px;">5 Técnicos</span>
+                        </td>
+                        <td><input type="text" id="cfg-cot-cuadrilla-titulo-5" value="Ingeniero + 4 Auxiliares" class="cot-input-text" /></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-ext-5" step="0.01" value="15498.84" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-euro-5" step="0.01" value="10074.25" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-socio-5" step="0.01" value="11624.13" />
+                          </div>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 700; padding: 3px 8px;">6 Técnicos</span>
+                        </td>
+                        <td><input type="text" id="cfg-cot-cuadrilla-titulo-6" value="Ingeniero + 5 Auxiliares" class="cot-input-text" /></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-ext-6" step="0.01" value="18451.00" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-euro-6" step="0.01" value="11993.15" />
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-cuadrilla-socio-6" step="0.01" value="13838.25" />
+                          </div>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div style="margin-bottom: 1.5rem;"></div>
+              </div>
+
+              <!-- SUBTAB 3: TABLA MAESTRA DE HOSPEDAJE (ZFAC05) -->
+              <div id="cot-subtab-hospedaje" class="cot-subtab-content" style="display: block;">
+                <div style="margin-bottom: 0.75rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+                  <div>
+                    <h4 style="margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                      <i data-lucide="hotel" style="width: 16px; height: 16px; color: #8b5cf6;"></i>
+                      Tabla Maestra de Tarifas Sugeridas de Hospedaje
+                    </h4>
+                    <p style="margin: 2px 0 0 0; font-size: 0.76rem; color: var(--text-muted);">
+                      Tarifa sugerida por noche de pernocta según el número de personas en campo. El técnico puede ajustarla al costo real en cada ticket.
+                    </p>
+                  </div>
+                  <span class="badge" style="background: rgba(16, 185, 129, 0.1); color: #16a34a; font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 8px;">
+                    SAP ZFAC05 & Clara
+                  </span>
+                </div>
+
+                <div class="cot-table-wrapper">
+                  <table class="cot-catalog-table">
+                    <thead>
+                      <tr>
+                        <th style="width: 12%; text-align: center;">Personal</th>
+                        <th style="width: 32%;">Distribución Sugerida de Habitaciones</th>
+                        <th style="width: 18%;">Partida / Destino</th>
+                        <th style="width: 22%;">Tarifa Noche Sugerida ($ MXN)</th>
+                        <th style="width: 16%;">Referencia / Persona</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 700; padding: 3px 8px;">1 Persona</span>
+                        </td>
+                        <td>
+                          <div style="font-weight: 600; color: var(--text-primary);">1 Habitación Sencilla</div>
+                          <div style="font-size: 0.73rem; color: var(--text-muted);">1 cama individual / matrimonial</div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Hospedaje</span></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-hosp-1" min="0" step="100" value="1000" placeholder="1000" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$1,000 / pers</span></td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 700; padding: 3px 8px;">2 Personas</span>
+                        </td>
+                        <td>
+                          <div style="font-weight: 600; color: var(--text-primary);">1 Habitación Doble</div>
+                          <div style="font-size: 0.73rem; color: var(--text-muted);">2 camas individuales compartidas</div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Hospedaje</span></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-hosp-2" min="0" step="100" value="1500" placeholder="1500" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$750 / pers</span></td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 700; padding: 3px 8px;">3 Personas</span>
+                        </td>
+                        <td>
+                          <div style="font-weight: 600; color: var(--text-primary);">1 Doble + 1 Sencilla</div>
+                          <div style="font-size: 0.73rem; color: var(--text-muted);">Total de 2 habitaciones</div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Hospedaje</span></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-hosp-3" min="0" step="100" value="2500" placeholder="2500" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$833 / pers</span></td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 700; padding: 3px 8px;">4 Personas</span>
+                        </td>
+                        <td>
+                          <div style="font-weight: 600; color: var(--text-primary);">2 Habitaciones Dobles</div>
+                          <div style="font-size: 0.73rem; color: var(--text-muted);">Total de 2 habitaciones dobles</div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Hospedaje</span></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-hosp-4" min="0" step="100" value="3000" placeholder="3000" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$750 / pers</span></td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 700; padding: 3px 8px;">5 Personas</span>
+                        </td>
+                        <td>
+                          <div style="font-weight: 600; color: var(--text-primary);">2 Dobles + 1 Sencilla</div>
+                          <div style="font-size: 0.73rem; color: var(--text-muted);">Total de 3 habitaciones</div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Hospedaje</span></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-hosp-5" min="0" step="100" value="4000" placeholder="4000" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$800 / pers</span></td>
+                      </tr>
+                      <tr>
+                        <td style="text-align: center;">
+                          <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-weight: 700; padding: 3px 8px;">6 Personas</span>
+                        </td>
+                        <td>
+                          <div style="font-weight: 600; color: var(--text-primary);">3 Habitaciones Dobles</div>
+                          <div style="font-size: 0.73rem; color: var(--text-muted);">Total de 3 habitaciones dobles</div>
+                        </td>
+                        <td><span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-weight: 600;">ZFAC05 Hospedaje</span></td>
+                        <td>
+                          <div class="cot-input-group">
+                            <span class="cot-input-prefix">$</span>
+                            <input type="number" id="cfg-cot-hosp-6" min="0" step="100" value="4500" placeholder="4500" />
+                          </div>
+                        </td>
+                        <td><span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 600;">$750 / pers</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <div style="margin-bottom: 1.5rem;"></div>
+              </div>
+
+              <!-- SUBTAB 4: TABLA MAESTRA DE DESCUENTOS POR CLIENTE -->
+              <div id="cot-subtab-descuentos" class="cot-subtab-content" style="display: block;">
+                <div style="margin-bottom: 0.75rem; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.5rem;">
+                  <div>
+                    <h4 style="margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                      <i data-lucide="percent" style="width: 16px; height: 16px; color: #8b5cf6;"></i>
+                      Tabla Maestra de Políticas de Descuento por Tipo de Cliente
+                    </h4>
+                    <p style="margin: 2px 0 0 0; font-size: 0.76rem; color: var(--text-muted);">
+                      Porcentajes aplicados automáticamente a la Mano de Obra (ZFAC02) y Viáticos (ZFAC05 / ZFAC10) según la categoría del cliente.
+                    </p>
+                  </div>
+                  <span class="badge" style="background: rgba(234, 88, 12, 0.1); color: #ea580c; font-size: 0.72rem; font-weight: 600; padding: 2px 8px; border-radius: 8px;">
+                    Políticas Comerciales
+                  </span>
+                </div>
+
+                <div class="cot-table-wrapper">
+                  <table class="cot-catalog-table">
+                    <thead>
+                      <tr>
+                        <th style="width: 32%;">Categoría de Cliente & Alcance</th>
+                        <th style="width: 22%;">Descuento Mano de Obra (%)</th>
+                        <th style="width: 22%;">Descuento Viáticos (%)</th>
+                        <th style="width: 24%;">Impacto en Cotización</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span class="badge" style="background: rgba(100, 116, 139, 0.15); color: var(--text-secondary); font-weight: 700; padding: 3px 8px;">Externo</span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Cliente Estándar</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Clientes regulares sin convenio comercial</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-ext-mo" min="0" max="100" step="1" value="0" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-ext-viaticos" min="0" max="100" step="1" value="0" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span class="badge" style="background: rgba(100, 116, 139, 0.12); color: var(--text-secondary); font-size: 0.75rem;">100% Tarifa de Lista</span>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span class="badge" style="background: rgba(139, 92, 246, 0.15); color: #8b5cf6; font-weight: 700; padding: 3px 8px;">Externo AAA</span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Cliente Prioritario / AAA</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Clientes recurrentes con volumen preferencial</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-aaa-mo" min="0" max="100" step="1" value="10" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-aaa-viaticos" min="0" max="100" step="1" value="5" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span class="badge" style="background: rgba(139, 92, 246, 0.12); color: #8b5cf6; font-size: 0.75rem;">10% M.O. / 5% Viáticos</span>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span class="badge" style="background: rgba(37, 99, 235, 0.15); color: #2563eb; font-weight: 700; padding: 3px 8px;">Socio</span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Socio Comercial / Distribuidor</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Tarifa preferencial para asociados Eurorep</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-socio-mo" min="0" max="100" step="1" value="25" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-socio-viaticos" min="0" max="100" step="1" value="10" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span class="badge" style="background: rgba(37, 99, 235, 0.12); color: #2563eb; font-size: 0.75rem;">25% M.O. / 10% Viáticos</span>
+                        </td>
+                      </tr>
+                      <tr>
+                        <td>
+                          <div style="display: flex; align-items: center; gap: 8px;">
+                            <span class="badge" style="background: rgba(16, 185, 129, 0.15); color: #16a34a; font-weight: 700; padding: 3px 8px;">Interno</span>
+                            <div>
+                              <div style="font-weight: 600; color: var(--text-primary);">Uso Interno / Plantas Eurorep</div>
+                              <div style="font-size: 0.73rem; color: var(--text-muted);">Transferencia operativa a costo de reposición</div>
+                            </div>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-interno-mo" min="0" max="100" step="1" value="35" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <div class="cot-input-group">
+                            <input type="number" id="cfg-cot-desc-interno-viaticos" min="0" max="100" step="1" value="15" />
+                            <span class="cot-input-suffix">%</span>
+                          </div>
+                        </td>
+                        <td>
+                          <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #16a34a; font-size: 0.75rem;">35% M.O. / 15% Viáticos</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 3: USUARIOS Y EMPRESAS -->
+          <div id="cfg-panel-usuarios" class="config-tab-panel">
+            <!-- Usuarios -->
+            <div class="config-card" style="grid-column:1/-1;">
               <div class="config-card-header">
+                <div class="config-card-icon"><i data-lucide="users"></i></div>
+                <div style="flex:1;">
+                  <div class="config-card-title">Usuarios y Empresas</div>
+                  <div class="config-card-sub">Gestiona accesos de usuarios y el registro de empresas asociadas</div>
+                </div>
+                <div style="display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:flex-end;">
+                  <button class="btn-secondary" style="display:flex;align-items:center;gap:0.4rem;"
+                    onclick="abrirModalCliente()">
+                    <i data-lucide="building-2" class="btn-icon"></i> Agregar Empresa
+                  </button>
+                  <button class="btn-primary" style="display:flex;align-items:center;gap:0.4rem;"
+                    onclick="window._modalUsuarioContexto = 'config'; abrirModalUsuario()">
+                    <i data-lucide="user-plus" class="btn-icon"></i> Agregar Usuario
+                  </button>
+                  <button class="action-btn" onclick="renderUsuariosList()" title="Actualizar lista de usuarios"
+                    style="height: 38px; width: 38px; display:flex; align-items:center; justify-content:center; background:var(--bg-card); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text-primary); cursor:pointer; transition:var(--transition);">
+                    <i data-lucide="refresh-cw" style="width:16px; height:16px;"></i>
+                  </button>
+                </div>
+              </div>
+
+              <div class="filters-bar" style="margin-top: 1.25rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                <div style="flex: 1; min-width: 200px; position: relative; display: flex; align-items: center;">
+                  <i data-lucide="search"
+                    style="position: absolute; left: 0.75rem; width: 1rem; height: 1rem; color: var(--text-muted);"></i>
+                  <input type="text" id="busqueda-usuario" placeholder="Buscar por nombre o correo..."
+                    onkeyup="renderUsuariosList()"
+                    style="width: 100%; padding: 0.6rem 1rem 0.6rem 2.25rem; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: inherit; font-size: 0.85rem; background: var(--bg-card); color: var(--text-primary); outline: none; transition: border-color 0.2s;"
+                    onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'">
+                </div>
+                <select id="filtro-rol-usuario" class="view-filter"
+                  style="width: 200px; padding: 0.6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: inherit; font-size: 0.85rem; background: var(--bg-card); color: var(--text-primary); outline: none; transition: border-color 0.2s;"
+                  onchange="renderUsuariosList()" onfocus="this.style.borderColor='var(--accent)'"
+                  onblur="this.style.borderColor='var(--border)'">
+                  <option value="todos">Todos los roles</option>
+                  <option value="superadmin">Super Administrador</option>
+                  <option value="admin">Administrador</option>
+                  <option value="supervisor">Supervisor</option>
+                  <option value="tecnico">Técnico / Instalador</option>
+                  <option value="empresa">Empresa / Cliente</option>
+                  <option value="consulta">Consulta</option>
+                </select>
+              </div>
+
+              <div class="usuarios-table-wrap" style="margin-top:1rem;">
+                <div id="usuarios-list"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 4: PERMISOS POR ROL -->
+          <div id="cfg-panel-permisos" class="config-tab-panel">
+            <!-- Permisos de Vistas -->
+            <div class="config-card" style="grid-column:1/-1;">
+              <div class="config-card-header">
+                <div class="config-card-icon" style="background:var(--blue-light);color:var(--blue);"><i
+                    data-lucide="layout-grid"></i></div>
+                <div style="flex:1;">
+                  <div class="config-card-title">Permisos de Vistas por Rol</div>
+                  <div class="config-card-sub">Controla qué pestañas (vistas) están habilitadas para cada rol del
+                    sistema</div>
+                </div>
+                <button class="btn-primary" style="display:flex;align-items:center;gap:0.4rem; white-space:nowrap;"
+                  onclick="guardarPermisosRoles()">
+                  <i data-lucide="save" class="btn-icon"></i> Guardar Permisos
+                </button>
+              </div>
+              <div class="table-wrapper" style="margin-top:1.25rem;">
+                <table class="orders-table" id="tabla-permisos-roles">
+                  <!-- Renderizado por JS -->
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <!-- PANEL 5: INTEGRACIONES (ONEDRIVE Y SAP) -->
+          <div id="cfg-panel-integraciones" class="config-tab-panel">
+            <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+              <!-- Sincronización Incremental SAP (Delta Sync) en Tiempo Real -->
+              <div class="config-card" style="grid-column: 1 / -1; border: 1px solid rgba(234, 88, 12, 0.25); box-shadow: 0 4px 16px rgba(234, 88, 12, 0.06);">
+                <div class="config-card-header" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 0.75rem;">
+                  <div style="display: flex; align-items: center; gap: 0.75rem;">
+                    <div class="config-card-icon" style="background: rgba(234, 88, 12, 0.12); color: #ea580c;">
+                      <i data-lucide="zap"></i>
+                    </div>
+                    <div>
+                      <div class="config-card-title" style="font-weight: 700; color: var(--text-primary); font-size: 1.05rem;">
+                        Sincronización Incremental SAP (Delta Sync en Tiempo Real)
+                      </div>
+                      <div class="config-card-sub" style="font-size: 0.8rem; color: var(--text-muted); margin-top: 2px;">
+                        Consulta únicamente los documentos modificados recientemente (&lt; 800ms) sin sobrecargar SAP ni realizar escaneos completos.
+                      </div>
+                    </div>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                    <span class="badge" style="background: rgba(234, 88, 12, 0.12); color: #ea580c; font-weight: 700; font-size: 0.72rem; padding: 3px 8px; border-radius: 8px;">
+                      <i data-lucide="zap" style="width: 12px; height: 12px; display: inline-block; vertical-align: middle; margin-right: 2px;"></i> &lt; 800ms
+                    </span>
+                    <span class="badge" style="background: rgba(16, 185, 129, 0.12); color: #10b981; font-weight: 700; font-size: 0.72rem; padding: 3px 8px; border-radius: 8px;">
+                      <i data-lucide="check-circle" style="width: 12px; height: 12px; display: inline-block; vertical-align: middle; margin-right: 2px;"></i> SAP Service Layer
+                    </span>
+                  </div>
+                </div>
+
+                <!-- Métricas de Estado del Delta Sync -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 0.75rem; margin-top: 1rem; margin-bottom: 1rem;">
+                  <div style="background: var(--bg-body); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1rem;">
+                    <div style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Último Delta Sync</div>
+                    <div id="sap-delta-last-time" style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); margin-top: 4px;">Pendiente</div>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Timestamp local guardado</div>
+                  </div>
+                  <div style="background: var(--bg-body); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1rem;">
+                    <div style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Cambios Recientes</div>
+                    <div style="margin-top: 4px;">
+                      <span id="sap-delta-records-badge" class="badge" style="background: rgba(59, 130, 246, 0.15); color: #2563eb; font-weight: 700; font-size: 0.76rem; padding: 2px 8px; border-radius: 6px;">Al día (0 cambios)</span>
+                    </div>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Cotizaciones, pedidos, refacciones</div>
+                  </div>
+                  <div style="background: var(--bg-body); border: 1px solid var(--border); border-radius: 8px; padding: 0.75rem 1rem;">
+                    <div style="font-size: 0.72rem; font-weight: 600; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.5px;">Frecuencia Automática</div>
+                    <div id="sap-delta-freq-text" style="font-weight: 700; font-size: 0.92rem; color: var(--text-primary); margin-top: 4px;">Manual</div>
+                    <div style="font-size: 0.7rem; color: var(--text-muted); margin-top: 2px;">Auto-sincronización periódica</div>
+                  </div>
+                </div>
+
+                <!-- Configuración de Parámetros -->
+                <div class="form-grid" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem; margin-top: 0.5rem;">
+                  <div class="form-group">
+                    <label style="display: flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.82rem;">
+                      <i data-lucide="clock" style="width: 14px; height: 14px; color: var(--accent);"></i> Ventana de Búsqueda (Since)
+                    </label>
+                    <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.4rem;">
+                      Periodo hacia atrás para buscar cambios en SAP Service Layer:
+                    </p>
+                    <select id="cfg-sap-delta-window" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-body); color: var(--text-primary); font-size: 0.82rem;">
+                      <option value="24" selected>Últimas 24 horas (Recomendado - &lt; 800ms)</option>
+                      <option value="48">Últimas 48 horas (2 días)</option>
+                      <option value="168">Últimos 7 días (1 semana)</option>
+                      <option value="720">Últimos 30 días (1 mes)</option>
+                      <option value="-1">Desde la última sincronización ejecutada</option>
+                    </select>
+                  </div>
+
+                  <div class="form-group">
+                    <label style="display: flex; align-items: center; gap: 0.4rem; font-weight: 600; font-size: 0.82rem;">
+                      <i data-lucide="layers" style="width: 14px; height: 14px; color: var(--accent);"></i> Módulos a Sincronizar
+                    </label>
+                    <p style="font-size: 0.75rem; color: var(--text-muted); margin-bottom: 0.4rem;">
+                      Selecciona qué colecciones consultar en este ciclo:
+                    </p>
+                    <select id="cfg-sap-delta-modulos" style="width: 100%; padding: 0.5rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-body); color: var(--text-primary); font-size: 0.82rem;">
+                      <option value="all" selected>Todos (Cotizaciones, Pedidos, Refacciones, Clientes)</option>
+                      <option value="cotizaciones,pedidos">Solo Operativos (Cotizaciones y Pedidos)</option>
+                      <option value="refacciones,clientes">Solo Catálogos (Refacciones y Clientes)</option>
+                      <option value="cotizaciones">Solo Cotizaciones</option>
+                      <option value="pedidos">Solo Pedidos</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- Switch de Auto-sincronización en segundo plano -->
+                <div style="margin-top: 1rem; padding-top: 0.85rem; border-top: 1px solid var(--border);">
+                  <div class="toggle-row" style="display: flex; justify-content: space-between; align-items: center; background: rgba(234, 88, 12, 0.04); padding: 0.85rem 1rem; border-radius: 8px; border: 1px solid rgba(234, 88, 12, 0.15); flex-wrap: wrap; gap: 0.75rem;">
+                    <div>
+                      <div class="toggle-label" style="font-weight: 700; font-size: 0.88rem; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
+                        <i data-lucide="refresh-cw" style="width: 15px; height: 15px; color: #ea580c;"></i>
+                        Auto-Sincronización en Segundo Plano
+                      </div>
+                      <div class="toggle-sub" style="font-size: 0.76rem; color: var(--text-muted); margin-top: 2px;">
+                        Sincroniza silenciosamente en intervalos regulares sin recargar la pantalla.
+                      </div>
+                    </div>
+                    <div style="display: flex; align-items: center; gap: 0.75rem;">
+                      <select id="cfg-sap-delta-interval-select" onchange="if(document.getElementById('cfg-sap-delta-auto-switch')?.checked){ window.toggleDeltaSyncAuto(true); }" style="padding: 0.35rem 0.55rem; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); font-size: 0.78rem; font-weight: 600;">
+                        <option value="3">Cada 3 minutos</option>
+                        <option value="5" selected>Cada 5 minutos</option>
+                        <option value="10">Cada 10 minutos</option>
+                        <option value="15">Cada 15 minutos</option>
+                        <option value="30">Cada 30 minutos</option>
+                      </select>
+                      <label class="toggle-switch">
+                        <input type="checkbox" id="cfg-sap-delta-auto-switch" onchange="window.toggleDeltaSyncAuto(this.checked)" />
+                        <span class="toggle-track"></span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Botones de Acción -->
+                <div style="display: flex; justify-content: flex-end; align-items: center; gap: 0.75rem; margin-top: 1.25rem; border-top: 1px solid var(--border); padding-top: 1rem; flex-wrap: wrap;">
+                  <button type="button" class="btn-secondary" onclick="window.sincronizarConGitHub('all', this)" style="font-size: 0.82rem; padding: 0.5rem 0.9rem;">
+                    <i data-lucide="refresh-cw" class="btn-icon"></i> Sincronización Completa (Full Sync)
+                  </button>
+                  <button type="button" class="btn-primary" onclick="window.ejecutarDeltaSyncSAP(this)" id="btn-ejecutar-delta-sync" style="background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); border-color: #ea580c; font-weight: 700; font-size: 0.84rem; padding: 0.52rem 1.1rem; box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25);">
+                    <i data-lucide="zap" class="btn-icon"></i> Sincronizar Ahora (Delta Sync)
+                  </button>
+                </div>
+              </div>
+
+              <!-- Microsoft OneDrive Integration -->
+              <div class="config-card" style="grid-column: 1 / -1;">
+                <div class="config-card-header">
                 <div class="config-card-icon" style="background:rgba(0,120,212,0.12); color:#0078d4;"><i data-lucide="cloud"></i></div>
                 <div>
                   <div class="config-card-title" style="font-weight:700;">Integración con Microsoft OneDrive</div>
@@ -2745,8 +3862,7 @@
                 <button class="btn-primary" onclick="guardarOneDriveConfig()"><i data-lucide="save" class="btn-icon"></i> Guardar OneDrive</button>
               </div>
             </div>
-
-            <!-- Gestión de Queries SAP -->
+              <!-- Gestión de Queries SAP -->
             <div class="config-card" style="grid-column: 1 / -1;">
               <div class="config-card-header">
                 <div class="config-card-icon" style="background:var(--accent-light);color:var(--accent);"><i
@@ -2803,157 +3919,211 @@
                 </div>
               </div>
             </div>
-
-            <!-- Usuarios -->
-            <div class="config-card" style="grid-column:1/-1;">
-              <div class="config-card-header">
-                <div class="config-card-icon"><i data-lucide="users"></i></div>
-                <div style="flex:1;">
-                  <div class="config-card-title">Usuarios y Empresas</div>
-                  <div class="config-card-sub">Gestiona accesos de usuarios y el registro de empresas asociadas</div>
-                </div>
-                <div style="display:flex; gap:0.5rem; flex-wrap:wrap; justify-content:flex-end;">
-                  <button class="btn-secondary" style="display:flex;align-items:center;gap:0.4rem;"
-                    onclick="abrirModalCliente()">
-                    <i data-lucide="building-2" class="btn-icon"></i> Agregar Empresa
-                  </button>
-                  <button class="btn-primary" style="display:flex;align-items:center;gap:0.4rem;"
-                    onclick="window._modalUsuarioContexto = 'config'; abrirModalUsuario()">
-                    <i data-lucide="user-plus" class="btn-icon"></i> Agregar Usuario
-                  </button>
-                  <button class="action-btn" onclick="renderUsuariosList()" title="Actualizar lista de usuarios"
-                    style="height: 38px; width: 38px; display:flex; align-items:center; justify-content:center; background:var(--bg-card); border:1px solid var(--border); border-radius:var(--radius-sm); color:var(--text-primary); cursor:pointer; transition:var(--transition);">
-                    <i data-lucide="refresh-cw" style="width:16px; height:16px;"></i>
-                  </button>
-                </div>
-              </div>
-
-              <div class="filters-bar" style="margin-top: 1.25rem; display: flex; gap: 0.5rem; flex-wrap: wrap;">
-                <div style="flex: 1; min-width: 200px; position: relative; display: flex; align-items: center;">
-                  <i data-lucide="search"
-                    style="position: absolute; left: 0.75rem; width: 1rem; height: 1rem; color: var(--text-muted);"></i>
-                  <input type="text" id="busqueda-usuario" placeholder="Buscar por nombre o correo..."
-                    onkeyup="renderUsuariosList()"
-                    style="width: 100%; padding: 0.6rem 1rem 0.6rem 2.25rem; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: inherit; font-size: 0.85rem; background: var(--bg-card); color: var(--text-primary); outline: none; transition: border-color 0.2s;"
-                    onfocus="this.style.borderColor='var(--accent)'" onblur="this.style.borderColor='var(--border)'">
-                </div>
-                <select id="filtro-rol-usuario" class="view-filter"
-                  style="width: 200px; padding: 0.6rem; border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: inherit; font-size: 0.85rem; background: var(--bg-card); color: var(--text-primary); outline: none; transition: border-color 0.2s;"
-                  onchange="renderUsuariosList()" onfocus="this.style.borderColor='var(--accent)'"
-                  onblur="this.style.borderColor='var(--border)'">
-                  <option value="todos">Todos los roles</option>
-                  <option value="superadmin">Super Administrador</option>
-                  <option value="admin">Administrador</option>
-                  <option value="supervisor">Supervisor</option>
-                  <option value="tecnico">Técnico / Instalador</option>
-                  <option value="empresa">Empresa / Cliente</option>
-                  <option value="consulta">Consulta</option>
-                </select>
-              </div>
-
-              <div class="usuarios-table-wrap" style="margin-top:1rem;">
-                <div id="usuarios-list"></div>
-              </div>
             </div>
-
-            <!-- Permisos de Vistas -->
-            <div class="config-card" style="grid-column:1/-1;">
-              <div class="config-card-header">
-                <div class="config-card-icon" style="background:var(--blue-light);color:var(--blue);"><i
-                    data-lucide="layout-grid"></i></div>
-                <div style="flex:1;">
-                  <div class="config-card-title">Permisos de Vistas por Rol</div>
-                  <div class="config-card-sub">Controla qué pestañas (vistas) están habilitadas para cada rol del
-                    sistema</div>
-                </div>
-                <button class="btn-primary" style="display:flex;align-items:center;gap:0.4rem; white-space:nowrap;"
-                  onclick="guardarPermisosRoles()">
-                  <i data-lucide="save" class="btn-icon"></i> Guardar Permisos
-                </button>
-              </div>
-              <div class="table-wrapper" style="margin-top:1.25rem;">
-                <table class="orders-table" id="tabla-permisos-roles">
-                  <!-- Renderizado por JS -->
-                </table>
-              </div>
-            </div>
-
           </div>
+
         </div>
 
         <!-- ===== VISTA PREFERENCIAS (GLOBAL) ===== -->
         <div class="view" id="view-preferencias">
-          <div style="width: 100%; display: flex; flex-direction: column; gap: 1.5rem;">
 
-            <div class="config-card">
-              <div class="config-card-header">
-                <div class="config-card-icon" style="background:var(--green-light);color:var(--green);">
-                  <i data-lucide="sliders" class="icon-desktop"></i>
-                  <i data-lucide="user" class="icon-mobile"></i>
-                </div>
-                <div>
-                  <div class="config-card-title">
-                    <span class="label-desktop">Preferencias Personales</span>
-                    <span class="label-mobile">Mi Perfil</span>
+          <!-- ENCABEZADO Y PESTAÑAS DE PREFERENCIAS -->
+          <div class="config-header-wrapper">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 0.85rem;">
+              <div>
+                <h2 style="margin: 0; font-size: 1.3rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 0.5rem;">
+                  <i data-lucide="sliders" style="width: 22px; height: 22px; color: var(--accent);"></i>
+                  <span class="label-desktop">Preferencias del Usuario</span>
+                  <span class="label-mobile">Mi Perfil</span>
+                </h2>
+                <p style="margin: 0.25rem 0 0 0; font-size: 0.82rem; color: var(--text-muted);">
+                  Ajustes personales, guías y manuales de uso, propuestas del sistema y herramientas de mantenimiento
+                </p>
+              </div>
+            </div>
+
+            <!-- Pestañas Principales de Preferencias -->
+            <div class="config-nav-tabs">
+              <button type="button" class="btn-config-tab active" id="btn-pref-tab-cuenta" onclick="window.cambiarTabPreferencias('cuenta')">
+                <i data-lucide="user" style="width: 15px; height: 15px;"></i>
+                <span>Mi Cuenta y Ajustes</span>
+              </button>
+              <button type="button" class="btn-config-tab" id="btn-pref-tab-manuales" onclick="window.cambiarTabPreferencias('manuales')">
+                <i data-lucide="book-open" style="width: 15px; height: 15px;"></i>
+                <span>Manuales y Guías</span>
+              </button>
+              <button type="button" class="btn-config-tab" id="btn-pref-tab-ideas" onclick="window.cambiarTabPreferencias('ideas')">
+                <i data-lucide="lightbulb" style="width: 15px; height: 15px;"></i>
+                <span>Ideas y Fallas</span>
+                <span id="tab-badge-pref-ideas" class="badge" style="display:none; background:rgba(232, 130, 12, 0.18); color:var(--accent); font-size:0.68rem; padding:1px 6px; border-radius:10px; font-weight:700; margin-left:2px;"></span>
+              </button>
+              <button type="button" class="btn-config-tab" id="btn-pref-tab-herramientas" onclick="window.cambiarTabPreferencias('herramientas')">
+                <i data-lucide="wrench" style="width: 15px; height: 15px;"></i>
+                <span>Herramientas y Depuración</span>
+                <span id="tab-badge-pref-depurar" class="badge" style="display:none; background:var(--accent); color:#fff; font-size:0.68rem; padding:1px 6px; border-radius:10px; font-weight:700; margin-left:2px;">0</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- PANELES DE CONTENIDO DE PREFERENCIAS -->
+
+          <!-- PANEL 1: MI CUENTA Y AJUSTES -->
+          <div id="pref-panel-cuenta" class="config-tab-panel active">
+            <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+
+              <!-- Perfil de Usuario -->
+              <div class="config-card" style="background: linear-gradient(135deg, var(--bg-card) 0%, rgba(232, 130, 12, 0.03) 100%);">
+                <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem;">
+                  <div style="display: flex; align-items: center; gap: 1rem;">
+                    <div id="pref-profile-avatar-initials" style="width: 50px; height: 50px; border-radius: 50%; background: linear-gradient(135deg, #f97316 0%, #ea580c 100%); color: #ffffff; font-size: 1.3rem; font-weight: 800; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(234, 88, 12, 0.25); flex-shrink: 0;">
+                      P
+                    </div>
+                    <div>
+                      <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                        <h3 id="pref-profile-name" style="margin: 0; font-size: 1.1rem; font-weight: 800; color: var(--text-primary);">
+                          Usuario
+                        </h3>
+                        <span id="pref-profile-role" class="badge" style="background: rgba(232, 130, 12, 0.12); color: var(--accent); border: 1px solid rgba(232, 130, 12, 0.3); font-size: 0.72rem; padding: 2px 8px; border-radius: 10px; font-weight: 700;">
+                          Super Administrador
+                        </span>
+                      </div>
+                      <div id="pref-profile-email" style="font-size: 0.82rem; color: var(--text-muted); margin-top: 2px;">
+                        usuario@eurorep.mx
+                      </div>
+                    </div>
                   </div>
-                  <div class="config-card-sub">
-                    <span class="label-desktop">Ajustes para tu cuenta</span>
-                    <span class="label-mobile">Información y ajustes de tu cuenta</span>
+                  <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+                    <button type="button" class="btn-secondary" onclick="window.abrirRecuperarPassword(event)" style="font-size: 0.8rem; padding: 0.45rem 0.85rem; display: inline-flex; align-items: center; gap: 6px;">
+                      <i data-lucide="key" style="width: 14px; height: 14px; color: var(--accent);"></i>
+                      Cambiar Contraseña
+                    </button>
                   </div>
                 </div>
               </div>
-              <div style="margin-top:1rem;display:flex;flex-direction:column;gap:0.85rem;">
-                <div class="toggle-row">
-                  <div>
-                    <div class="toggle-label">Notificaciones de tickets</div>
-                    <div class="toggle-sub">Alertas al crear nuevos tickets</div>
+
+              <!-- Preferencias Personales -->
+              <div class="config-card">
+                <div class="config-card-header">
+                  <div class="config-card-icon" style="background:var(--green-light);color:var(--green);">
+                    <i data-lucide="sliders" class="icon-desktop"></i>
+                    <i data-lucide="user" class="icon-mobile"></i>
                   </div>
-                  <label class="toggle-switch">
-                    <input type="checkbox" id="cfg-notif-tickets" checked />
-                    <span class="toggle-track"></span>
-                  </label>
-                </div>
-                <div class="toggle-row">
                   <div>
-                    <div class="toggle-label">Badge en sidebar</div>
-                    <div class="toggle-sub">Mostrar contador de tickets activos</div>
-                  </div>
-                  <label class="toggle-switch">
-                    <input type="checkbox" id="cfg-badge" checked />
-                    <span class="toggle-track"></span>
-                  </label>
-                </div>
-                <div class="toggle-row">
-                  <div>
-                    <div class="toggle-label">Modo Oscuro / Claro</div>
-                    <div class="toggle-sub">Alterna entre el modo oscuro y modo claro</div>
-                  </div>
-                  <label class="toggle-switch">
-                    <input type="checkbox" id="cfg-darkmode" checked onchange="window.toggleTheme(this.checked)" />
-                    <span class="toggle-track"></span>
-                  </label>
-                </div>
-                <div class="toggle-row" style="border-top: 1px dashed var(--border); padding-top: 0.85rem; margin-top: 0.25rem;">
-                  <div>
-                    <div class="toggle-label">Versión de la Aplicación</div>
-                    <div class="toggle-sub">Versión actualmente cargada</div>
-                  </div>
-                  <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); background: var(--bg-body); padding: 0.25rem 0.6rem; border: 1px solid var(--border); border-radius: 4px;" id="app-profile-version">v1.3.343</div>
-                </div>
-                <div class="toggle-row" style="border-top: 1px dashed var(--border); padding-top: 0.85rem; margin-top: 0.25rem; flex-direction: column; align-items: stretch; gap: 0.5rem;">
-                  <div style="display: flex; justify-content: space-between; align-items: center;">
-                    <div>
-                      <div class="toggle-label">Diagnóstico de Sincronización</div>
-                      <div class="toggle-sub">Detalle de base de datos local</div>
+                    <div class="config-card-title">
+                      <span class="label-desktop">Preferencias de la Interfaz</span>
+                      <span class="label-mobile">Ajustes Visuales</span>
                     </div>
-                    <button class="btn-secondary" onclick="window.ejecutarDiagnosticoLocal()" style="font-size: 0.75rem; padding: 0.25rem 0.5rem; cursor: pointer; border: 1px solid var(--border); border-radius: 4px; background: var(--bg-card); color: var(--text-primary);">Ejecutar Diagnóstico</button>
-                  </div>
-                  <div id="diagnostic-results" style="display: none; background: var(--bg-body); border: 1px solid var(--border); border-radius: 6px; padding: 0.5rem; font-family: monospace; font-size: 0.7rem; color: var(--text-muted); white-space: pre-wrap; margin-top: 0.25rem; line-height: 1.3; text-align: left;">
+                    <div class="config-card-sub">
+                      <span class="label-desktop">Alertas, badges y tema visual de la plataforma</span>
+                      <span class="label-mobile">Opciones de visualización</span>
+                    </div>
                   </div>
                 </div>
-                <div class="toggle-row" style="border-top: 1px dashed var(--border); padding-top: 0.85rem; margin-top: 0.25rem; flex-direction: column; align-items: stretch; gap: 0.4rem;">
-                  <div class="toggle-label">Manuales de Ayuda y Uso</div>
-                  <div class="toggle-sub">Consulta las guías de uso oficiales interactivas en pantalla (sin necesidad de descarga):</div>
+                <div style="margin-top:1rem;display:flex;flex-direction:column;gap:0.85rem;">
+                  <div class="toggle-row">
+                    <div>
+                      <div class="toggle-label">Notificaciones de tickets</div>
+                      <div class="toggle-sub">Alertas al crear nuevos tickets</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="cfg-notif-tickets" checked />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </div>
+                  <div class="toggle-row">
+                    <div>
+                      <div class="toggle-label">Badge en sidebar</div>
+                      <div class="toggle-sub">Mostrar contador de tickets activos</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="cfg-badge" checked />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </div>
+                  <div class="toggle-row">
+                    <div>
+                      <div class="toggle-label">Modo Oscuro / Claro</div>
+                      <div class="toggle-sub">Alterna entre el modo oscuro y modo claro</div>
+                    </div>
+                    <label class="toggle-switch">
+                      <input type="checkbox" id="cfg-darkmode" checked onchange="window.toggleTheme(this.checked)" />
+                      <span class="toggle-track"></span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Diagnóstico de Sincronización y Versión -->
+              <div class="config-card">
+                <div class="config-card-header">
+                  <div class="config-card-icon" style="background:rgba(59, 130, 246, 0.12); color:#2563eb;">
+                    <i data-lucide="database"></i>
+                  </div>
+                  <div>
+                    <div class="config-card-title">Información del Sistema y Sincronización Local</div>
+                    <div class="config-card-sub">Versión actualmente cargada en memoria y estado de base de datos en caché</div>
+                  </div>
+                </div>
+                <div style="margin-top:1rem; display:flex; flex-direction:column; gap:0.85rem;">
+                  <div class="toggle-row">
+                    <div>
+                      <div class="toggle-label">Versión de la Aplicación</div>
+                      <div class="toggle-sub">Versión actualmente cargada en memoria</div>
+                    </div>
+                    <div style="font-size: 0.8rem; font-weight: 600; color: var(--text-muted); background: var(--bg-body); padding: 0.25rem 0.6rem; border: 1px solid var(--border); border-radius: 4px;" id="app-profile-version">v1.3.343</div>
+                  </div>
+                  <div class="toggle-row" style="border-top: 1px dashed var(--border); padding-top: 0.85rem; margin-top: 0.25rem; flex-direction: column; align-items: stretch; gap: 0.5rem;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap:wrap; gap:0.5rem;">
+                      <div>
+                        <div class="toggle-label">Diagnóstico de Sincronización</div>
+                        <div class="toggle-sub">Auditoría de integridad y conteo de registros en IndexedDB / LocalStorage</div>
+                      </div>
+                      <button class="btn-secondary" onclick="window.ejecutarDiagnosticoLocal()" style="font-size: 0.75rem; padding: 0.35rem 0.75rem; cursor: pointer; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-card); color: var(--text-primary); font-weight:600; display:inline-flex; align-items:center; gap:5px;">
+                        <i data-lucide="activity" style="width:13px; height:13px; color:var(--accent);"></i>
+                        Ejecutar Diagnóstico
+                      </button>
+                    </div>
+                    <div id="diagnostic-results" style="display: none; background: var(--bg-body); border: 1px solid var(--border); border-radius: 6px; padding: 0.65rem 0.85rem; font-family: monospace; font-size: 0.72rem; color: var(--text-muted); white-space: pre-wrap; margin-top: 0.25rem; line-height: 1.35; text-align: left;">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Mis Servicios Programados (Técnicos) -->
+              <div class="config-card" id="card-servicios-programados" style="display:none;">
+                <div class="config-card-header" style="border-bottom: 1px dashed var(--border); padding-bottom: 0.75rem; margin-bottom: 0.75rem;">
+                  <div class="config-card-icon" style="background:rgba(59,130,246,0.1); color:var(--accent);">
+                    <i data-lucide="wrench" style="width:16px;height:16px;"></i>
+                  </div>
+                  <div>
+                    <div class="config-card-title">Mis Servicios Programados</div>
+                    <div class="config-card-sub">Servicios asignados pendientes de resolver</div>
+                  </div>
+                </div>
+                <div id="servicios-programados-list" style="display:flex; flex-direction:column; gap:0.75rem; margin-top:1rem;">
+                  <!-- JS Rendered Services -->
+                </div>
+              </div>
+
+            </div>
+          </div>
+
+          <!-- PANEL 2: MANUALES Y GUÍAS -->
+          <div id="pref-panel-manuales" class="config-tab-panel">
+            <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+
+              <!-- Manuales de Ayuda y Uso -->
+              <div class="config-card">
+                <div class="config-card-header">
+                  <div class="config-card-icon" style="background:rgba(139, 92, 246, 0.15); color:#8b5cf6;">
+                    <i data-lucide="book-open"></i>
+                  </div>
+                  <div style="flex:1;">
+                    <div class="config-card-title">Manuales Oficiales y Guías de Uso</div>
+                    <div class="config-card-sub">Consulta las guías de uso oficiales interactivas en pantalla según tu rol (sin necesidad de descarga):</div>
+                  </div>
+                </div>
+                <div style="margin-top: 1rem;">
                   <div class="manuals-grid" id="manuals-grid-container">
                     
                     <a href="manuales/diagrama_flujo.html" target="_blank" class="manual-download-card featured" style="border-color: rgba(139, 92, 246, 0.4); background: rgba(139, 92, 246, 0.05);" title="Ver en línea: Diagrama de Flujo del Proceso">
@@ -3047,29 +4217,9 @@
                   </div>
                 </div>
               </div>
-            </div>
 
-            <!-- Depuración de Órdenes de Refacciones / Garantías (Superadmin) -->
-            <div class="config-card" id="card-superadmin-depuracion" style="display:none; border: 1px solid rgba(234, 88, 12, 0.3); background: rgba(234, 88, 12, 0.03);">
-              <div class="config-card-header">
-                <div class="config-card-icon" style="background:rgba(234, 88, 12, 0.15); color:var(--accent, #ea580c);">
-                  <i data-lucide="trash-2"></i>
-                </div>
-                <div style="flex:1;">
-                  <div class="config-card-title" style="display:flex; align-items:center; gap:0.5rem;">
-                    Depuración de Órdenes (Refacciones y Garantías)
-                    <span class="badge" style="background:var(--accent); color:#fff; font-size:0.7rem; padding:2px 8px; border-radius:10px; font-weight:700;">Solo Superadmin</span>
-                  </div>
-                  <div class="config-card-sub">Consulta las órdenes de servicio generadas históricamente por tickets de venta de refacciones o garantías y elimínalas selectiva o masivamente.</div>
-                </div>
-                <button class="btn-primary" onclick="window.abrirModalDepurarOrdenes()" style="display:flex; align-items:center; gap:0.4rem; font-size:0.8rem; background:var(--accent); border-color:var(--accent); font-weight:600;">
-                  <i data-lucide="list-filter" style="width:14px; height:14px;"></i> Abrir Depurador (<span id="badge-count-pref-ref">0</span>)
-                </button>
-              </div>
-            </div>
-
-            <!-- ===== DIAGRAMA DE FLUJO INTERACTIVO (PREFERENCIAS) ===== -->
-            <div class="config-card" id="card-diagrama-flujo" style="display: none;">
+              <!-- ===== DIAGRAMA DE FLUJO INTERACTIVO (PREFERENCIAS) ===== -->
+              <div class="config-card" id="card-diagrama-flujo" style="display: block;">
               <div class="config-card-header" style="border-bottom: 1px dashed var(--border); padding-bottom: 0.85rem;">
                 <div class="config-card-icon" style="background:rgba(139, 92, 246, 0.15); color:#8b5cf6;">
                   <i data-lucide="git-fork"></i>
@@ -3398,31 +4548,20 @@
                       </div>
                     </div>
 
-                  </div>
-
                 </div>
               </div>
             </div>
+          </div>
+        </div>
+      </div>
 
-            <!-- Mis Servicios Programados (Técnicos) -->
-            <div class="config-card" id="card-servicios-programados" style="display:none;">
-              <div class="config-card-header" style="border-bottom: 1px dashed var(--border); padding-bottom: 0.75rem; margin-bottom: 0.75rem;">
-                <div class="config-card-icon" style="background:rgba(59,130,246,0.1); color:var(--accent);">
-                  <i data-lucide="wrench" style="width:16px;height:16px;"></i>
-                </div>
-                <div>
-                  <div class="config-card-title">Mis Servicios Programados</div>
-                  <div class="config-card-sub">Servicios asignados pendientes de resolver</div>
-                </div>
-              </div>
-              <div id="servicios-programados-list" style="display:flex; flex-direction:column; gap:0.75rem; margin-top:1rem;">
-                <!-- JS Rendered Services -->
-              </div>
-            </div>
+          <!-- PANEL 3: IDEAS Y FALLAS -->
+          <div id="pref-panel-ideas" class="config-tab-panel">
+            <div style="display: flex; flex-direction: column; gap: 1.25rem;">
 
-            <!-- Ideas y Fallas del Sistema -->
-            <div class="config-card" id="card-ideas-fallas" style="grid-column: 1 / -1; display: block;">
-              <div class="config-card-header">
+              <!-- Ideas y Fallas del Sistema -->
+              <div class="config-card" id="card-ideas-fallas" style="grid-column: 1 / -1; display: block;">
+                <div class="config-card-header">
                 <div class="config-card-icon" style="background:rgba(232, 130, 12, 0.12); color:#E8820C;">
                   <i data-lucide="lightbulb"></i>
                 </div>
@@ -3554,8 +4693,74 @@
                 </table>
               </div>
             </div>
-
           </div>
+        </div>
+
+          <!-- PANEL 4: HERRAMIENTAS Y DEPURACIÓN -->
+          <div id="pref-panel-herramientas" class="config-tab-panel">
+            <div style="display: flex; flex-direction: column; gap: 1.25rem;">
+
+              <!-- Depuración de Órdenes de Refacciones / Garantías (Superadmin) -->
+              <div class="config-card" id="card-superadmin-depuracion" style="display:none; border: 1px solid rgba(234, 88, 12, 0.3); background: rgba(234, 88, 12, 0.03);">
+                <div class="config-card-header">
+                  <div class="config-card-icon" style="background:rgba(234, 88, 12, 0.15); color:var(--accent, #ea580c);">
+                    <i data-lucide="trash-2"></i>
+                  </div>
+                  <div style="flex:1;">
+                    <div class="config-card-title" style="display:flex; align-items:center; gap:0.5rem;">
+                      Depuración de Órdenes (Refacciones y Garantías)
+                      <span class="badge" style="background:var(--accent); color:#fff; font-size:0.7rem; padding:2px 8px; border-radius:10px; font-weight:700;">Solo Superadmin</span>
+                    </div>
+                    <div class="config-card-sub">Consulta las órdenes de servicio generadas históricamente por tickets de venta de refacciones o garantías y elimínalas selectiva o masivamente.</div>
+                  </div>
+                  <button class="btn-primary" onclick="window.abrirModalDepurarOrdenes()" style="display:flex; align-items:center; gap:0.4rem; font-size:0.8rem; background:var(--accent); border-color:var(--accent); font-weight:600;">
+                    <i data-lucide="list-filter" style="width:14px; height:14px;"></i> Abrir Depurador (<span id="badge-count-pref-ref">0</span>)
+                  </button>
+                </div>
+              </div>
+
+              <!-- Herramientas de Mantenimiento y Caché Local -->
+              <div class="config-card">
+                <div class="config-card-header" style="border-bottom: 1px dashed var(--border); padding-bottom: 0.75rem;">
+                  <div class="config-card-icon" style="background: rgba(14, 165, 233, 0.15); color: #0ea5e9;">
+                    <i data-lucide="database"></i>
+                  </div>
+                  <div style="flex:1;">
+                    <div class="config-card-title">Mantenimiento de Datos Locales</div>
+                    <div class="config-card-sub">Gestión de caché de navegador, almacenamiento offline y sincronización</div>
+                  </div>
+                </div>
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem; margin-top: 1rem;">
+                  <div style="border: 1px solid var(--border); border-radius: 8px; padding: 1rem; background: var(--bg-card);">
+                    <div style="font-weight: 700; font-size: 0.88rem; color: var(--text-primary); margin-bottom: 0.35rem; display: flex; align-items: center; gap: 0.5rem;">
+                      <i data-lucide="refresh-cw" style="width: 15px; height: 15px; color: var(--accent);"></i>
+                      Recargar Datos Maestros
+                    </div>
+                    <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0 0 0.85rem 0; line-height: 1.4;">
+                      Fuerza la recarga limpia de catálogos, configuraciones y listas maestras desde Supabase sin cerrar tu sesión.
+                    </p>
+                    <button class="btn-secondary" onclick="window.location.reload(true)" style="width: 100%; font-size: 0.8rem; justify-content: center; display: inline-flex; align-items: center; gap: 6px; padding: 0.45rem;">
+                      <i data-lucide="rotate-cw" style="width: 13px; height: 13px;"></i> Forzar Recarga de Aplicación
+                    </button>
+                  </div>
+                  <div style="border: 1px solid var(--border); border-radius: 8px; padding: 1rem; background: var(--bg-card);">
+                    <div style="font-weight: 700; font-size: 0.88rem; color: var(--text-primary); margin-bottom: 0.35rem; display: flex; align-items: center; gap: 0.5rem;">
+                      <i data-lucide="hard-drive" style="width: 15px; height: 15px; color: #10b981;"></i>
+                      Estado de Almacenamiento
+                    </div>
+                    <p style="font-size: 0.78rem; color: var(--text-muted); margin: 0 0 0.85rem 0; line-height: 1.4;">
+                      Verifica el estado del almacenamiento local para el funcionamiento offline y sincronización de órdenes.
+                    </p>
+                    <button class="btn-secondary" onclick="window.ejecutarDiagnosticoLocal()" style="width: 100%; font-size: 0.8rem; justify-content: center; display: inline-flex; align-items: center; gap: 6px; padding: 0.45rem;">
+                      <i data-lucide="activity" style="width: 13px; height: 13px;"></i> Verificar Almacenamiento Local
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+            </div>
+          </div>
+
         </div>
         
         <!-- TELEMETRY / SUPERADMIN MONITORING VIEW -->
@@ -5306,7 +6511,7 @@
     <div class="modal-overlay" id="modal-bitacora-overlay"  style="z-index: 500;">
       <div class="modal" id="modal-bitacora" style="max-width:500px;">
         <div class="modal-header">
-          <h2>Agregar Nota a Bitácora</h2>
+          <h2 id="modal-bitacora-title">Agregar Nota a Bitácora</h2>
           <button class="modal-close" onclick="cerrarBitacora()">✕</button>
         </div>
         <div class="modal-body">
@@ -6041,7 +7246,7 @@
     <!-- MODAL TICKET -->
     <div class="modal-overlay" id="modal-ticket-overlay" >
       <div class="modal ticket-receipt" id="modal-ticket"
-        style="max-width:540px; border-radius: 0; background: var(--bg-card); position: relative; border: 1px solid var(--border); box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
+        style="max-width:720px; width: 95vw; border-radius: 0; background: var(--bg-card); position: relative; border: 1px solid var(--border); box-shadow: 0 20px 40px rgba(0,0,0,0.5);">
         <div class="receipt-edge-top"></div>
         <div class="modal-header"
           style="flex-direction: column; align-items: center; border-bottom: 2px dashed var(--border); padding: 2rem 1.5rem 1rem 1.5rem; position: relative;">
@@ -6569,7 +7774,7 @@
 
     <!-- MODAL DETALLE TICKET -->
     <div class="modal-overlay" id="modal-ticket-detalle-overlay">
-      <div class="modal modal-receipt modal-app-fullscreen" id="modal-ticket-detalle" style="max-width:640px; padding-bottom: 3rem;">
+      <div class="modal modal-receipt modal-app-fullscreen" id="modal-ticket-detalle" style="max-width:1050px; width: 95vw; padding-bottom: 3rem;">
         <div class="receipt-edge-top"></div>
         <div class="modal-header">
           <div class="modal-header-top-row" style="width:100%;">
@@ -10723,7 +11928,7 @@
         "servicios_programados.js?v=1",
         "tickets_listado.js?v=436",
         "tickets_form.js?v=435",
-        "tickets_detalle.js?v=439",
+        "tickets_detalle.js?v=440",
         "app_migrations.js?v=435",
         "app.js?v=436",
         "dashboard.js?v=1",
@@ -10734,8 +11939,8 @@
         "telemetria.js?v=1",
         "automatizaciones.js?v=1",
         "resumen_semanal.js?v=1",
-        "ideas_fallas.js?v=1",
-        "preferencias.js?v=1",
+        "ideas_fallas.js?v=2",
+        "preferencias.js?v=3",
         "sitios_clientes.js?v=1",
         "clientes.js?v=435",
         "maquinaria.js?v=435",
@@ -10744,7 +11949,7 @@
         "kits.js?v=1",
         "juntas.js?v=1",
         "depurador_tickets.js?v=2",
-        "depurador_ordenes.js?v=2",
+        "depurador_ordenes.js?v=3",
         "envios.js?v=1",
         "asignacion_tecnicos.js?v=1",
         "rentas.js?v=12",

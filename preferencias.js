@@ -88,6 +88,30 @@ function cargarConfig() {
     setTimeout(() => { toggleOneDriveDemoMode(); }, 0);
   }
   
+  if (typeof cargarConfigCotizador === 'function') {
+    cargarConfigCotizador();
+  }
+
+  try {
+    let savedTab = 'empresa';
+    if (typeof localStorage !== 'undefined') {
+      savedTab = localStorage.getItem('eurorep_active_config_tab') || 'empresa';
+    }
+    if (typeof cambiarTabConfig === 'function') {
+      cambiarTabConfig(savedTab);
+    }
+  } catch (e) {}
+
+  try {
+    let savedPrefTab = 'cuenta';
+    if (typeof localStorage !== 'undefined') {
+      savedPrefTab = localStorage.getItem('eurorep_active_pref_tab') || 'cuenta';
+    }
+    if (typeof cambiarTabPreferencias === 'function') {
+      cambiarTabPreferencias(savedPrefTab);
+    }
+  } catch (e) {}
+
   if (typeof renderIdeasFallas === 'function') {
     renderIdeasFallas();
   } else if (typeof window !== 'undefined' && typeof window.renderIdeasFallas === 'function') {
@@ -595,6 +619,450 @@ function initTheme() {
   }
 }
 
+// ─── 4.5. NAVEGACIÓN POR PESTAÑAS EN CONFIGURACIÓN ───────────────────────────
+
+function cambiarTabConfig(tabId) {
+  if (typeof document === 'undefined') return;
+  const validTabs = ['empresa', 'cotizador', 'usuarios', 'permisos', 'integraciones'];
+  if (!validTabs.includes(tabId)) tabId = 'empresa';
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('eurorep_active_config_tab', tabId);
+    }
+  } catch (e) {}
+
+  validTabs.forEach(function(t) {
+    const btn = document.getElementById('btn-cfg-tab-' + t);
+    const panel = document.getElementById('cfg-panel-' + t);
+    if (btn) {
+      if (t === tabId) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    }
+    if (panel) {
+      panel.style.display = (t === tabId) ? 'block' : 'none';
+      if (t === tabId) {
+        panel.classList.add('active');
+      } else {
+        panel.classList.remove('active');
+      }
+    }
+  });
+
+  if (typeof window !== 'undefined' && window.lucide && typeof window.lucide.createIcons === 'function') {
+    window.lucide.createIcons();
+  }
+
+  // Refrescar contenido dinámico según la pestaña activa
+  try {
+    if (tabId === 'usuarios') {
+      if (typeof renderUsuariosList === 'function') renderUsuariosList();
+      else if (typeof window !== 'undefined' && typeof window.renderUsuariosList === 'function') window.renderUsuariosList();
+    } else if (tabId === 'permisos') {
+      if (typeof renderPermisosRoles === 'function') renderPermisosRoles();
+      else if (typeof window !== 'undefined' && typeof window.renderPermisosRoles === 'function') window.renderPermisosRoles();
+    } else if (tabId === 'integraciones') {
+      if (typeof cargarListaQueriesSAP === 'function') cargarListaQueriesSAP();
+      else if (typeof window !== 'undefined' && typeof window.cargarListaQueriesSAP === 'function') window.cargarListaQueriesSAP();
+    } else if (tabId === 'cotizador') {
+      if (typeof cargarConfigCotizador === 'function') cargarConfigCotizador();
+      else if (typeof window !== 'undefined' && typeof window.cargarConfigCotizador === 'function') window.cargarConfigCotizador();
+    } else if (tabId === 'empresa') {
+      if (typeof poblarSelectoresQueries === 'function') poblarSelectoresQueries();
+      else if (typeof window !== 'undefined' && typeof window.poblarSelectoresQueries === 'function') window.poblarSelectoresQueries();
+    }
+  } catch (err) {
+    console.warn('[Config] Error al refrescar datos del panel:', err);
+  }
+}
+
+// ─── 4.6. NAVEGACIÓN POR PESTAÑAS EN PREFERENCIAS ────────────────────────────
+
+function renderPerfilUsuarioPreferencias() {
+  if (typeof document === 'undefined') return;
+  const session = (typeof currentSession !== 'undefined' ? currentSession : (typeof window !== 'undefined' ? window.currentSession : null)) || {};
+  const userList = (typeof usuarios !== 'undefined' ? usuarios : (typeof window !== 'undefined' ? window.usuarios : null)) || [];
+  const currentUser = userList.find(u => u && u.id === session.userId);
+
+  const nombre = currentUser ? currentUser.nombre : (session.nombre || (typeof window.getCurrentUserDisplayName === 'function' ? window.getCurrentUserDisplayName() : 'Usuario'));
+  const email = (currentUser && currentUser.email) || session.email || session.userEmail || 'usuario@eurorep.mx';
+  const rol = (currentUser && currentUser.rol) || session.viewMode || session.rol || 'superadmin';
+
+  const elNombre = document.getElementById('pref-profile-name');
+  if (elNombre) elNombre.textContent = nombre;
+
+  const elEmail = document.getElementById('pref-profile-email');
+  if (elEmail) elEmail.textContent = email;
+
+  const elRol = document.getElementById('pref-profile-role');
+  if (elRol) {
+    const rolesMap = {
+      superadmin: 'Super Administrador',
+      admin: 'Administrador',
+      supervisor: 'Supervisor',
+      tecnico: 'Técnico de Campo',
+      cliente: 'Cliente'
+    };
+    elRol.textContent = rolesMap[rol] || rol;
+  }
+
+  const elAvatar = document.getElementById('pref-profile-avatar-initials');
+  if (elAvatar) {
+    const inicial = (String(nombre).trim()[0] || 'U').toUpperCase();
+    elAvatar.textContent = inicial;
+  }
+}
+
+function cambiarTabPreferencias(tabId) {
+  if (typeof document === 'undefined') return;
+  const validTabs = ['cuenta', 'manuales', 'ideas', 'herramientas'];
+  if (!validTabs.includes(tabId)) tabId = 'cuenta';
+
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('eurorep_active_pref_tab', tabId);
+    }
+  } catch (e) {}
+
+  validTabs.forEach(function(t) {
+    const btn = document.getElementById('btn-pref-tab-' + t);
+    const panel = document.getElementById('pref-panel-' + t);
+    if (btn) {
+      if (t === tabId) {
+        btn.classList.add('active');
+      } else {
+        btn.classList.remove('active');
+      }
+    }
+    if (panel) {
+      panel.style.display = (t === tabId) ? 'block' : 'none';
+      if (t === tabId) {
+        panel.classList.add('active');
+      } else {
+        panel.classList.remove('active');
+      }
+    }
+  });
+
+  if (typeof window !== 'undefined' && window.lucide && typeof window.lucide.createIcons === 'function') {
+    window.lucide.createIcons();
+  }
+
+  // Refrescar contenido dinámico según la pestaña activa
+  try {
+    if (tabId === 'manuales') {
+      if (typeof window.renderManualesPorRol === 'function') window.renderManualesPorRol();
+    } else if (tabId === 'ideas') {
+      if (typeof renderIdeasFallas === 'function') renderIdeasFallas();
+      else if (typeof window !== 'undefined' && typeof window.renderIdeasFallas === 'function') window.renderIdeasFallas();
+    } else if (tabId === 'herramientas') {
+      if (typeof actualizarBadgeDepuradorOrdenes === 'function') actualizarBadgeDepuradorOrdenes();
+      else if (typeof window !== 'undefined' && typeof window.actualizarBadgeDepuradorOrdenes === 'function') window.actualizarBadgeDepuradorOrdenes();
+    } else if (tabId === 'cuenta') {
+      renderPerfilUsuarioPreferencias();
+      if (typeof renderServiciosProgramadosTecnico === 'function') renderServiciosProgramadosTecnico();
+      else if (typeof window !== 'undefined' && typeof window.renderServiciosProgramadosTecnico === 'function') window.renderServiciosProgramadosTecnico();
+    }
+  } catch (err) {
+    console.warn('[Preferencias] Error al refrescar datos del panel:', err);
+  }
+}
+
+// ─── 5. CATÁLOGO DEL COTIZADOR INTERNO ────────────────────────────────────────
+
+function cambiarSubTabCotizador(tabId) {
+  if (typeof document === 'undefined') return;
+  const tabs = ['todos', 'viaticos', 'cuadrillas', 'hospedaje', 'descuentos'];
+  if (!tabs.includes(tabId)) tabId = 'todos';
+  tabs.forEach(t => {
+    const btn = document.getElementById(`tab-cot-${t}-btn`);
+    if (btn) {
+      if (t === tabId) {
+        btn.classList.add('active');
+        btn.style.borderBottom = '3px solid #8b5cf6';
+        btn.style.color = '#8b5cf6';
+        btn.style.fontWeight = '700';
+      } else {
+        btn.classList.remove('active');
+        btn.style.borderBottom = '3px solid transparent';
+        btn.style.color = 'var(--text-secondary)';
+        btn.style.fontWeight = '600';
+      }
+    }
+  });
+  const contentTabs = ['viaticos', 'cuadrillas', 'hospedaje', 'descuentos'];
+  contentTabs.forEach(t => {
+    const content = document.getElementById(`cot-subtab-${t}`);
+    if (content) {
+      content.style.display = (tabId === 'todos' || tabId === t) ? 'block' : 'none';
+    }
+  });
+  if (typeof lucide !== 'undefined' && lucide.createIcons) {
+    try { lucide.createIcons(); } catch (e) {}
+  }
+}
+
+function obtenerConfigCotizador() {
+  let cfg = null;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem('eurorep_cotizador_config');
+      if (raw) cfg = JSON.parse(raw);
+    }
+  } catch (e) {}
+
+  if (!cfg) {
+    const current = getConfigData();
+    if (current && current.cotizador) cfg = current.cotizador;
+  }
+
+  if (!cfg && typeof window !== 'undefined' && typeof window.obtenerConfigCotizadorActual === 'function') {
+    cfg = window.obtenerConfigCotizadorActual();
+  }
+
+  const def = (typeof window !== 'undefined' && window.COTIZADOR_DEFAULT_CONFIG) ? window.COTIZADOR_DEFAULT_CONFIG : {
+    parametros: { cuotaAlimentos: 550, cuotaNocheFuera: 300, factorKm: 11, rendimientoKml: 9, precioCombustible: 30 },
+    descuentos: {
+      'Externo': { mo: 0, viaticos: 0, label: 'Externo' },
+      'Externo AAA': { mo: 10, viaticos: 5, label: 'Externo AAA' },
+      'Socio': { mo: 25, viaticos: 10, label: 'Socio' },
+      'Interno': { mo: 35, viaticos: 15, label: 'Interno' }
+    },
+    tarifasCuadrilla: {
+      1: { titulo: '1 Ingeniero', externo: 3690.20, euro: 2398.63, socio: 2767.65 },
+      2: { titulo: 'Ingeniero + Auxiliar', externo: 6642.35, euro: 4317.53, socio: 4981.76 },
+      3: { titulo: 'Ingeniero + 2 Auxiliares', externo: 9594.52, euro: 6236.44, socio: 7195.89 },
+      4: { titulo: 'Ingeniero + 3 Auxiliares', externo: 12546.68, euro: 8155.34, socio: 9410.01 },
+      5: { titulo: 'Ingeniero + 4 Auxiliares', externo: 15498.84, euro: 10074.25, socio: 11624.13 },
+      6: { titulo: 'Ingeniero + 5 Auxiliares', externo: 18451.00, euro: 11993.15, socio: 13838.25 }
+    },
+    tarifasHospedaje: { 1: 1000, 2: 1500, 3: 2500, 4: 3000, 5: 4000, 6: 4500 }
+  };
+
+  return Object.assign({}, def, cfg || {});
+}
+
+function cargarConfigCotizador() {
+  if (typeof document === 'undefined') return;
+
+  const c = obtenerConfigCotizador();
+  const params = c.parametros || {};
+  const desc = c.descuentos || {};
+  const cuad = c.tarifasCuadrilla || {};
+  const hosp = c.tarifasHospedaje || {};
+
+  // Llenar Viáticos
+  const elAlim = document.getElementById('cfg-cot-cuota-alimentos');
+  if (elAlim) elAlim.value = params.cuotaAlimentos !== undefined ? params.cuotaAlimentos : 550;
+  const elFuera = document.getElementById('cfg-cot-cuota-noche-fuera');
+  if (elFuera) elFuera.value = params.cuotaNocheFuera !== undefined ? params.cuotaNocheFuera : 300;
+  const elKm = document.getElementById('cfg-cot-factor-km');
+  if (elKm) elKm.value = params.factorKm !== undefined ? params.factorKm : 11;
+  const elKml = document.getElementById('cfg-cot-rendimiento-kml');
+  if (elKml) elKml.value = params.rendimientoKml !== undefined ? params.rendimientoKml : 9;
+  const elGas = document.getElementById('cfg-cot-precio-combustible');
+  if (elGas) elGas.value = params.precioCombustible !== undefined ? params.precioCombustible : 30;
+
+  // Llenar Cuadrillas (1 a 6)
+  for (let n = 1; n <= 6; n++) {
+    const item = cuad[n] || {};
+    const elTit = document.getElementById(`cfg-cot-cuadrilla-titulo-${n}`);
+    if (elTit) elTit.value = item.titulo || '';
+    const elExt = document.getElementById(`cfg-cot-cuadrilla-ext-${n}`);
+    if (elExt) elExt.value = item.externo !== undefined ? item.externo : '';
+    const elEuro = document.getElementById(`cfg-cot-cuadrilla-euro-${n}`);
+    if (elEuro) elEuro.value = item.euro !== undefined ? item.euro : '';
+    const elSocio = document.getElementById(`cfg-cot-cuadrilla-socio-${n}`);
+    if (elSocio) elSocio.value = item.socio !== undefined ? item.socio : '';
+  }
+
+  // Llenar Hospedaje (1 a 6)
+  for (let n = 1; n <= 6; n++) {
+    const elHosp = document.getElementById(`cfg-cot-hosp-${n}`);
+    if (elHosp) elHosp.value = hosp[n] !== undefined ? hosp[n] : '';
+  }
+
+  // Llenar Descuentos
+  const dExt = desc['Externo'] || { mo: 0, viaticos: 0 };
+  const dAAA = desc['Externo AAA'] || { mo: 10, viaticos: 5 };
+  const dSocio = desc['Socio'] || { mo: 25, viaticos: 10 };
+  const dInt = desc['Interno'] || { mo: 35, viaticos: 15 };
+
+  const elExtMo = document.getElementById('cfg-cot-desc-ext-mo');
+  if (elExtMo) elExtMo.value = dExt.mo !== undefined ? dExt.mo : 0;
+  const elExtVi = document.getElementById('cfg-cot-desc-ext-viaticos');
+  if (elExtVi) elExtVi.value = dExt.viaticos !== undefined ? dExt.viaticos : 0;
+
+  const elAaaMo = document.getElementById('cfg-cot-desc-aaa-mo');
+  if (elAaaMo) elAaaMo.value = dAAA.mo !== undefined ? dAAA.mo : 10;
+  const elAaaVi = document.getElementById('cfg-cot-desc-aaa-viaticos');
+  if (elAaaVi) elAaaVi.value = dAAA.viaticos !== undefined ? dAAA.viaticos : 5;
+
+  const elSocMo = document.getElementById('cfg-cot-desc-socio-mo');
+  if (elSocMo) elSocMo.value = dSocio.mo !== undefined ? dSocio.mo : 25;
+  const elSocVi = document.getElementById('cfg-cot-desc-socio-viaticos');
+  if (elSocVi) elSocVi.value = dSocio.viaticos !== undefined ? dSocio.viaticos : 10;
+
+  const elIntMo = document.getElementById('cfg-cot-desc-interno-mo');
+  if (elIntMo) elIntMo.value = dInt.mo !== undefined ? dInt.mo : 35;
+  const elIntVi = document.getElementById('cfg-cot-desc-interno-viaticos');
+  if (elIntVi) elIntVi.value = dInt.viaticos !== undefined ? dInt.viaticos : 15;
+}
+
+function guardarConfigCotizador(event) {
+  if (typeof document === 'undefined') return;
+
+  const nuevaConfig = {
+    parametros: {
+      cuotaAlimentos: parseFloat(document.getElementById('cfg-cot-cuota-alimentos')?.value) || 550,
+      cuotaNocheFuera: parseFloat(document.getElementById('cfg-cot-cuota-noche-fuera')?.value) || 300,
+      factorKm: parseFloat(document.getElementById('cfg-cot-factor-km')?.value) || 11,
+      rendimientoKml: parseFloat(document.getElementById('cfg-cot-rendimiento-kml')?.value) || 9,
+      precioCombustible: parseFloat(document.getElementById('cfg-cot-precio-combustible')?.value) || 30
+    },
+    tarifasCuadrilla: {},
+    tarifasHospedaje: {},
+    descuentos: {
+      'Externo': {
+        mo: parseFloat(document.getElementById('cfg-cot-desc-ext-mo')?.value) || 0,
+        viaticos: parseFloat(document.getElementById('cfg-cot-desc-ext-viaticos')?.value) || 0,
+        label: 'Externo'
+      },
+      'Externo AAA': {
+        mo: parseFloat(document.getElementById('cfg-cot-desc-aaa-mo')?.value) || 0,
+        viaticos: parseFloat(document.getElementById('cfg-cot-desc-aaa-viaticos')?.value) || 0,
+        label: 'Externo AAA'
+      },
+      'Socio': {
+        mo: parseFloat(document.getElementById('cfg-cot-desc-socio-mo')?.value) || 0,
+        viaticos: parseFloat(document.getElementById('cfg-cot-desc-socio-viaticos')?.value) || 0,
+        label: 'Socio'
+      },
+      'Interno': {
+        mo: parseFloat(document.getElementById('cfg-cot-desc-interno-mo')?.value) || 0,
+        viaticos: parseFloat(document.getElementById('cfg-cot-desc-interno-viaticos')?.value) || 0,
+        label: 'Interno'
+      }
+    }
+  };
+
+  // Cuadrillas
+  for (let n = 1; n <= 6; n++) {
+    nuevaConfig.tarifasCuadrilla[n] = {
+      titulo: document.getElementById(`cfg-cot-cuadrilla-titulo-${n}`)?.value.trim() || `${n} Técnicos`,
+      externo: parseFloat(document.getElementById(`cfg-cot-cuadrilla-ext-${n}`)?.value) || 0,
+      euro: parseFloat(document.getElementById(`cfg-cot-cuadrilla-euro-${n}`)?.value) || 0,
+      socio: parseFloat(document.getElementById(`cfg-cot-cuadrilla-socio-${n}`)?.value) || 0
+    };
+  }
+
+  // Hospedaje
+  for (let n = 1; n <= 6; n++) {
+    nuevaConfig.tarifasHospedaje[n] = parseFloat(document.getElementById(`cfg-cot-hosp-${n}`)?.value) || 0;
+  }
+
+  // 1. Guardar en localStorage
+  try {
+    localStorage.setItem('eurorep_cotizador_config', JSON.stringify(nuevaConfig));
+    const current = getConfigData();
+    current.cotizador = nuevaConfig;
+    setConfigData(current);
+    localStorage.setItem('eurorep_config', JSON.stringify(current));
+  } catch (e) {
+    console.warn('[Cotizador] Error guardando en localStorage:', e);
+  }
+
+  // 2. Aplicar de inmediato a tickets_detalle en caliente
+  if (typeof window !== 'undefined' && typeof window.aplicarConfigCotizador === 'function') {
+    window.aplicarConfigCotizador(nuevaConfig);
+  }
+
+  // 3. Sincronizar en Supabase (mapeo directo a config con id: 'cotizador' y dentro de main.data.cotizador)
+  if (typeof window !== 'undefined' && typeof window.pushToSupabase === 'function') {
+    try {
+      window.pushToSupabase('config', { id: 'cotizador', data: nuevaConfig });
+      window.pushToSupabase('config', getConfigData());
+    } catch (errSync) {
+      console.warn('[Cotizador] Error enviando a Supabase:', errSync);
+    }
+  }
+
+  // 4. Feedback visual y badge de sincronización
+  safeMostrarNotificacion('Catálogo del Cotizador guardado y sincronizado con Supabase.', 'success');
+
+  const badgeSync = document.getElementById('badge-cotizador-sync-status');
+  if (badgeSync) {
+    badgeSync.innerHTML = '<i data-lucide="cloud-check" style="width: 12px; height: 12px;"></i> Sincronizado en Supabase (' + new Date().toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit' }) + ')';
+    badgeSync.style.color = '#16a34a';
+    badgeSync.style.background = 'rgba(34, 197, 94, 0.15)';
+    badgeSync.style.borderColor = 'rgba(34, 197, 94, 0.4)';
+    if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons({ root: badgeSync });
+  }
+
+  const btn = event ? (event.currentTarget || event.target) : document.getElementById('btn-guardar-cotizador-cfg');
+  if (btn) {
+    const origHtml = btn.innerHTML;
+    btn.innerHTML = '<i data-lucide="check" class="btn-icon"></i> Guardado';
+    btn.style.background = 'var(--green)';
+    btn.style.borderColor = 'var(--green)';
+    if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+    setTimeout(() => {
+      btn.innerHTML = origHtml;
+      btn.style.background = '#8b5cf6';
+      btn.style.borderColor = '#8b5cf6';
+      if (typeof lucide !== 'undefined' && lucide.createIcons) lucide.createIcons();
+    }, 2000);
+  }
+}
+
+function restablecerConfigCotizador() {
+  const def = (typeof window !== 'undefined' && window.COTIZADOR_DEFAULT_CONFIG) ? window.COTIZADOR_DEFAULT_CONFIG : {
+    parametros: { cuotaAlimentos: 550, cuotaNocheFuera: 300, factorKm: 11, rendimientoKml: 9, precioCombustible: 30 },
+    descuentos: {
+      'Externo': { mo: 0, viaticos: 0, label: 'Externo' },
+      'Externo AAA': { mo: 10, viaticos: 5, label: 'Externo AAA' },
+      'Socio': { mo: 25, viaticos: 10, label: 'Socio' },
+      'Interno': { mo: 35, viaticos: 15, label: 'Interno' }
+    },
+    tarifasCuadrilla: {
+      1: { titulo: '1 Ingeniero', externo: 3690.20, euro: 2398.63, socio: 2767.65 },
+      2: { titulo: 'Ingeniero + Auxiliar', externo: 6642.35, euro: 4317.53, socio: 4981.76 },
+      3: { titulo: 'Ingeniero + 2 Auxiliares', externo: 9594.52, euro: 6236.44, socio: 7195.89 },
+      4: { titulo: 'Ingeniero + 3 Auxiliares', externo: 12546.68, euro: 8155.34, socio: 9410.01 },
+      5: { titulo: 'Ingeniero + 4 Auxiliares', externo: 15498.84, euro: 10074.25, socio: 11624.13 },
+      6: { titulo: 'Ingeniero + 5 Auxiliares', externo: 18451.00, euro: 11993.15, socio: 13838.25 }
+    },
+    tarifasHospedaje: { 1: 1000, 2: 1500, 3: 2500, 4: 3000, 5: 4000, 6: 4500 }
+  };
+
+  if (typeof confirm === 'function' && !confirm('¿Estás seguro de restablecer todos los valores del cotizador a los originales de fábrica?')) {
+    return;
+  }
+
+  try {
+    if (typeof localStorage !== 'undefined') localStorage.removeItem('eurorep_cotizador_config');
+    const current = getConfigData();
+    delete current.cotizador;
+    setConfigData(current);
+    if (typeof localStorage !== 'undefined') localStorage.setItem('eurorep_config', JSON.stringify(current));
+  } catch (e) {}
+
+  if (typeof window !== 'undefined' && typeof window.aplicarConfigCotizador === 'function') {
+    window.aplicarConfigCotizador(def);
+  }
+
+  cargarConfigCotizador();
+
+  if (typeof window !== 'undefined' && typeof window.pushToSupabase === 'function') {
+    window.pushToSupabase('config', getConfigData());
+  }
+
+  safeMostrarNotificacion('Se restablecieron los valores de fábrica del cotizador.', 'info');
+}
+
 // Interoperabilidad en navegador clásico
 if (typeof window !== 'undefined') {
   window.cargarConfig = cargarConfig;
@@ -616,6 +1084,14 @@ if (typeof window !== 'undefined') {
   window.resetZoomDiagramaFlujo = resetZoomDiagramaFlujo;
   window.toggleSimbologiaFlujo = toggleSimbologiaFlujo;
   window.filtrarRutaDiagrama = filtrarRutaDiagrama;
+  window.cambiarTabConfig = cambiarTabConfig;
+  window.cambiarTabPreferencias = cambiarTabPreferencias;
+  window.renderPerfilUsuarioPreferencias = renderPerfilUsuarioPreferencias;
+  window.cambiarSubTabCotizador = cambiarSubTabCotizador;
+  window.cargarConfigCotizador = cargarConfigCotizador;
+  window.guardarConfigCotizador = guardarConfigCotizador;
+  window.restablecerConfigCotizador = restablecerConfigCotizador;
+  window.obtenerConfigCotizador = obtenerConfigCotizador;
 }
 
 if (typeof window !== 'undefined') {
@@ -626,6 +1102,9 @@ if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
     cargarConfig,
     guardarConfig,
+    cambiarTabConfig,
+    cambiarTabPreferencias,
+    renderPerfilUsuarioPreferencias,
     toggleTheme,
     initTheme,
     toggleOneDriveDemoMode,
@@ -642,6 +1121,11 @@ if (typeof module !== 'undefined' && module.exports) {
     zoomDiagramaFlujo,
     resetZoomDiagramaFlujo,
     toggleSimbologiaFlujo,
-    filtrarRutaDiagrama
+    filtrarRutaDiagrama,
+    cambiarSubTabCotizador,
+    cargarConfigCotizador,
+    guardarConfigCotizador,
+    restablecerConfigCotizador,
+    obtenerConfigCotizador
   };
 }

@@ -22,7 +22,7 @@ window.fetchTablePaginated = async (tableName, selectQuery = '*', orderColumn = 
   
   // Tablas con campos JSONB pesados o RLS compleja (tickets) se descargan con orden indexado por clave primaria
   if (tableName === 'tickets') {
-    if (pageLimit > 100) pageLimit = 100;
+    if (selectQuery === '*' && pageLimit > 100) pageLimit = 100;
     if (!orderColumn) {
       orderColumn = 'id';
       orderAscending = true;
@@ -1993,7 +1993,7 @@ async function _executePushToSupabase(tabla, item, options = {}) {
   // Determinar si la operación debe ser ONLINE-ONLY (directa a Supabase sin encolar offline)
   let isOnlineOnly = false;
   
-  if (tabla === 'tickets' || tabla === 'ordenes' || tabla === 'ideas_fallas' || tabla === 'envios' || tabla === 'rentas' || tabla === 'servicios_preventivos' || tabla === 'servicios_no_preventivos' || tabla === 'calendario_eventos' || tabla === 'orden_bitacora' || tabla === 'kits_servicio' || tabla === 'kits_servicio_sandbox' || tabla === 'machotes_servicio') {
+  if (tabla === 'tickets' || tabla === 'ordenes' || tabla === 'ideas_fallas' || tabla === 'envios' || tabla === 'rentas' || tabla === 'servicios_preventivos' || tabla === 'servicios_no_preventivos' || tabla === 'calendario_eventos' || tabla === 'orden_bitacora' || tabla === 'kits_servicio' || tabla === 'kits_servicio_sandbox' || tabla === 'machotes_servicio' || tabla === 'config' || tabla === 'cotizador' || tabla === 'cotizador_config') {
     isOnlineOnly = true;
   }
 
@@ -2001,7 +2001,7 @@ async function _executePushToSupabase(tabla, item, options = {}) {
     const sb = window.supabaseClient;
     const isOffline = (typeof navigator !== 'undefined' && !navigator.onLine) || !sb;
     if (isOffline) {
-      if (tabla === 'ordenes' || tabla === 'tickets' || tabla === 'levantamientos' || tabla === 'calendario_eventos' || tabla === 'orden_bitacora' || tabla === 'rentas' || tabla === 'servicios_preventivos' || tabla === 'servicios_no_preventivos' || tabla === 'envios' || tabla === 'ideas_fallas' || tabla === 'kits_servicio' || tabla === 'kits_servicio_sandbox' || tabla === 'machotes_servicio') {
+      if (tabla === 'ordenes' || tabla === 'tickets' || tabla === 'levantamientos' || tabla === 'calendario_eventos' || tabla === 'orden_bitacora' || tabla === 'rentas' || tabla === 'servicios_preventivos' || tabla === 'servicios_no_preventivos' || tabla === 'envios' || tabla === 'ideas_fallas' || tabla === 'kits_servicio' || tabla === 'kits_servicio_sandbox' || tabla === 'machotes_servicio' || tabla === 'config' || tabla === 'cotizador') {
         console.warn(`[Direct Push] Sin conexión con la base de datos para guardar en ${tabla}. Encolando en sync queue local.`);
         addToSyncQueue(tabla, 'upsert', item);
         if (typeof window.mostrarNotificacion === 'function' && tabla !== 'calendario_eventos' && tabla !== 'orden_bitacora') {
@@ -2024,6 +2024,15 @@ async function _executePushToSupabase(tabla, item, options = {}) {
     } else if (tabla === 'kits_servicio_sandbox') {
       targetTabla = 'config';
       row = { id: 'kits_servicio_sandbox', data: item, updated_at: new Date().toISOString() };
+    } else if (tabla === 'cotizador' || tabla === 'cotizador_config') {
+      targetTabla = 'config';
+      row = { id: 'cotizador', data: item.data !== undefined ? item.data : item, updated_at: new Date().toISOString() };
+    } else if (tabla === 'config') {
+      if (item && item.id && item.data !== undefined) {
+        row = { id: item.id, data: item.data, updated_at: new Date().toISOString() };
+      } else {
+        row = { id: 'main', data: item, updated_at: new Date().toISOString() };
+      }
     } else if (tabla === 'ordenes' && typeof window.ordenToRow === 'function') {
       row = window.ordenToRow(item);
     } else if (tabla === 'tickets' && typeof window.ticketToRow === 'function') {
@@ -2363,6 +2372,22 @@ async function _executePushToSupabase(tabla, item, options = {}) {
 
           const { error: upsertBitErr } = await sb.from('orden_bitacora').upsert(filasBitacora, { onConflict: 'id' });
           if (upsertBitErr) console.warn('[Direct Push] Error al guardar orden_bitacora en Supabase:', upsertBitErr.message);
+
+          // Limpiar de orden_bitacora cualquier asignación pendiente que haya sido eliminada o completada
+          try {
+            const { data: dbPending } = await sb.from('orden_bitacora')
+              .select('id')
+              .eq('orden_id', item.id)
+              .eq('realizado', false);
+            if (dbPending && Array.isArray(dbPending) && dbPending.length > 0) {
+              const pendingToDelete = dbPending.filter(p => !currentBitIds.includes(p.id)).map(p => p.id);
+              if (pendingToDelete.length > 0) {
+                await sb.from('orden_bitacora').delete().in('id', pendingToDelete);
+              }
+            }
+          } catch (eDelPend) {
+            console.warn('[Direct Push] No se pudieron purgar pendientes obsoletos de orden_bitacora:', eDelPend);
+          }
         }
       } catch (errBit) {
         console.warn('[Direct Push] Error sincronizando orden_bitacora directa:', errBit);
@@ -3224,6 +3249,22 @@ async function _processSyncQueueInternal() {
 
                 const { error: upsertBitErr } = await sb.from('orden_bitacora').upsert(filasBitacora, { onConflict: 'id' });
                 if (upsertBitErr) throw upsertBitErr;
+
+                // Limpiar de orden_bitacora cualquier asignación pendiente que haya sido eliminada o completada
+                try {
+                  const { data: dbPending } = await sb.from('orden_bitacora')
+                    .select('id')
+                    .eq('orden_id', ordId)
+                    .eq('realizado', false);
+                  if (dbPending && Array.isArray(dbPending) && dbPending.length > 0) {
+                    const pendingToDelete = dbPending.filter(p => !currentBitIds.includes(p.id)).map(p => p.id);
+                    if (pendingToDelete.length > 0) {
+                      await sb.from('orden_bitacora').delete().in('id', pendingToDelete);
+                    }
+                  }
+                } catch (eDelPend) {
+                  console.warn('[Sync Queue] No se pudieron purgar pendientes obsoletos de orden_bitacora:', eDelPend);
+                }
               }
 
               // 2. SINCRONIZAR REFACCIONES UTILIZADAS Y NECESARIAS
@@ -3768,19 +3809,47 @@ window.forzarSincronizacionManual = async function() {
   window._isSyncManualForced = true;
 
   const trySync = async () => {
-    const queue = JSON.parse(localStorage.getItem('sapi_sync_queue') || '[]');
-    if (queue.length === 0) {
+    const initialQueue = JSON.parse(localStorage.getItem('sapi_sync_queue') || '[]');
+    
+    // PASO 1: Si hay cambios locales en cola, subirlos a Supabase primero para no perder nada
+    if (initialQueue.length > 0) {
       if (window.mostrarNotificacion) {
-        window.mostrarNotificacion('Descargando datos recientes de Supabase...', 'info');
+        window.mostrarNotificacion(`Subiendo ${initialQueue.length} cambio(s) pendiente(s) a Supabase...`, 'info');
       }
+      try {
+        await processSyncQueue();
+      } catch (err) {
+        console.error('[Sync] Error al procesar cola de sincronización:', err);
+        if (window.mostrarNotificacion) {
+          window.mostrarNotificacion('Error al subir cambios pendientes. La caché local se mantuvo segura.', 'error');
+        }
+        window._isSyncManualForced = false;
+        throw err;
+      }
+    }
+
+    // PASO 2: Verificación de seguridad estricta: Solo renovar caché si no hay cambios pendientes
+    const remainingQueue = JSON.parse(localStorage.getItem('sapi_sync_queue') || '[]');
+    if (remainingQueue.length === 0) {
+      console.log('[Sync] Cola vacía. Renovando caché local y reconciliando datos autoritativos desde Supabase...');
+      if (window.mostrarNotificacion) {
+        window.mostrarNotificacion('Renovando caché y descargando datos limpios desde Supabase...', 'info');
+      }
+
+      // Resetear promesas y referencias en memoria para forzar una consulta fresca
+      window._syncPromise = null;
+      window._isSyncingFromSupabase = false;
+      window._supaTickets = null;
+      window._supaOrdenes = null;
+
       if (typeof window.cargarDatosDeSupabase === 'function') {
         try {
           await window.cargarDatosDeSupabase();
           if (window.mostrarNotificacion) {
-            window.mostrarNotificacion('Datos actualizados correctamente.', 'success');
+            window.mostrarNotificacion('✅ Sincronización completada: Caché renovada y datos 100% alineados con el servidor.', 'success');
           }
         } catch (err) {
-          console.error('[Sync] Error al descargar datos:', err);
+          console.error('[Sync] Error al descargar datos limpios:', err);
           if (window.mostrarNotificacion) {
             window.mostrarNotificacion('Error al descargar datos: ' + (err?.message || err), 'error');
           }
@@ -3792,16 +3861,10 @@ window.forzarSincronizacionManual = async function() {
         window._isSyncManualForced = false;
       }
     } else {
+      console.warn(`[Sync] Quedaron ${remainingQueue.length} elementos pendientes en cola. Se preserva la caché local.`);
+      window._isSyncManualForced = false;
       if (window.mostrarNotificacion) {
-        window.mostrarNotificacion('Iniciando sincronización de cambios locales...', 'info');
-      }
-      try {
-        await processSyncQueue();
-      } catch (err) {
-        console.error('[Sync] Error al procesar cola de sincronización:', err);
-        throw err;
-      } finally {
-        window._isSyncManualForced = false;
+        window.mostrarNotificacion(`Se subieron algunos cambios, pero quedan ${remainingQueue.length} pendiente(s). Caché local protegida.`, 'warning');
       }
     }
   };
@@ -4141,6 +4204,8 @@ window.verDetallesSincronizacion = function() {
 };
 
 let _onlineDebounceTimer = null;
+let _lastTabActiveTime = Date.now();
+
 window.addEventListener('online', () => {
   if (_onlineDebounceTimer) clearTimeout(_onlineDebounceTimer);
   _onlineDebounceTimer = setTimeout(() => {
@@ -4148,6 +4213,9 @@ window.addEventListener('online', () => {
     window.isConnectionVerifiedOnline = true;
     updateSyncStatusUI();
     processSyncQueue();
+    if (!window._isSyncingFromSupabase && typeof migrarDatosASupabase === 'function') {
+      migrarDatosASupabase();
+    }
   }, 1500);
 });
 
@@ -4160,6 +4228,22 @@ window.addEventListener('offline', () => {
   window.isConnectionVerifiedOnline = false;
   updateSyncStatusUI();
 });
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      const elapsed = Date.now() - _lastTabActiveTime;
+      // Si la pestaña estuvo en reposo u oculta más de 60 segundos, reconciliar con Supabase
+      if (elapsed > 60000 && !window._isSyncingFromSupabase && typeof migrarDatosASupabase === 'function') {
+        console.log(`[Sync] Pestaña reactivada tras ${Math.round(elapsed / 1000)}s en reposo. Reconciliando con Supabase...`);
+        _lastTabActiveTime = Date.now();
+        migrarDatosASupabase();
+      }
+    } else {
+      _lastTabActiveTime = Date.now();
+    }
+  });
+}
 
 if (window.syncQueueInterval) {
   clearInterval(window.syncQueueInterval);
@@ -4278,9 +4362,22 @@ window.cargarDatosDeSupabase = function() {
         if (configErr) {
           console.error('[Sync] Error al descargar config de Supabase:', configErr.message);
         } else if (configDb && configDb.length > 0) {
+          const cotizadorCfg = configDb.find(c => c.id === 'cotizador');
+          if (cotizadorCfg && cotizadorCfg.data) {
+            localStorage.setItem('eurorep_cotizador_config', JSON.stringify(cotizadorCfg.data));
+            if (typeof window.aplicarConfigCotizador === 'function') {
+              window.aplicarConfigCotizador(cotizadorCfg.data);
+            }
+          }
           const mainCfg = configDb.find(c => c.id === 'main');
           if (mainCfg && mainCfg.data) {
             localStorage.setItem('eurorep_config', JSON.stringify(mainCfg.data));
+            if (!cotizadorCfg && mainCfg.data.cotizador) {
+              localStorage.setItem('eurorep_cotizador_config', JSON.stringify(mainCfg.data.cotizador));
+              if (typeof window.aplicarConfigCotizador === 'function') {
+                window.aplicarConfigCotizador(mainCfg.data.cotizador);
+              }
+            }
           }
           const saldosCfg = configDb.find(c => c.id === 'saldos_sap');
           if (saldosCfg && saldosCfg.data) {
@@ -4681,83 +4778,44 @@ window.cargarDatosDeSupabase = function() {
       }
     })();
 
-    // 4. Tickets (Descarga indexada y fusionada con cambios locales; sin re-render prematuro)
+    // 4. Tickets (Descarga paginada 100% COMPLETA sin límite de 1500 ni truncamiento)
     const ticketsPromise = (async () => {
       let ticketsDb = null;
       let ticketsError = null;
       let idsWithPedido = new Set();
       let idsWithCotizacion = new Set();
       try {
-        const lightCols = 'id, folio, fecha, fecha_creacion, canal, contacto, asunto, cliente, sitio, solicitante, area, categoria, prioridad, asignado, descripcion, equipo, notas, estado, cotizacion_sap, cot_aceptada, motivo_rechazo, pedido_sap, created_at, fecha_cierre, monto_cotizacion, creado_por, fecha_modificacion, updated_at, modificado_por';
         const sb = window.supabaseClient;
         if (!sb) throw new Error('Supabase client no disponible');
 
+        const allTicketCols = 'id, folio, fecha, fecha_creacion, canal, contacto, asunto, cliente, sitio, solicitante, area, categoria, prioridad, asignado, descripcion, equipo, notas, estado, cotizacion_sap, cot_aceptada, motivo_rechazo, pedido_sap, created_at, fecha_cierre, monto_cotizacion, creado_por, fecha_modificacion, updated_at, modificado_por, comentarios_internos, comentarios_clientes, cotizacion_interna, cot_linea, cot_tipo_cliente, cot_subtotal, cot_iva, cot_total, cot_moneda, cot_descuento_total, cot_subtotal_lista, cot_total_costo, cot_margen_estimado, clara_combustible, clara_casetas, clara_hospedaje, clara_alimentos, clara_total, envios, refacciones, cotizaciones_adicionales, es_prueba, horometro';
+
+        // 1. Obtener flags de existencia de PDFs paginados completos (sin corte de 1500)
         try {
-          // Descarga paralela indexada: atributos ligeros, comentarios JSONB, cotización interna y flags de existencia de PDFs
-          const [tktRes, comsRes, cotsRes, pedsRes, cotIntRes] = await Promise.all([
-            sb.from('tickets').select(lightCols).order('created_at', { ascending: false }).limit(1500),
-            sb.from('tickets').select('id, comentarios_internos, comentarios_clientes').limit(1500),
-            sb.from('tickets').select('id').not('pdf_cotizacion', 'is', null).limit(1500),
-            sb.from('tickets').select('id').not('pdf_pedido', 'is', null).limit(1500),
-            sb.from('tickets').select('id, cotizacion_interna, cot_linea, cot_tipo_cliente, cot_subtotal, cot_iva, cot_total, cot_moneda, cot_descuento_total, cot_subtotal_lista, cot_total_costo, cot_margen_estimado, clara_combustible, clara_casetas, clara_hospedaje, clara_alimentos, clara_total').limit(1500).then(r => r).catch(() => ({ data: null }))
+          const [cotsRes, pedsRes] = await Promise.all([
+            fetchTablePaginated('tickets', 'id', 'id', true, (q) => q.not('pdf_cotizacion', 'is', null), 1000),
+            fetchTablePaginated('tickets', 'id', 'id', true, (q) => q.not('pdf_pedido', 'is', null), 1000)
           ]);
-          if (tktRes.error) throw tktRes.error;
-          if (comsRes.error) throw comsRes.error;
+          if (Array.isArray(cotsRes)) idsWithCotizacion = new Set(cotsRes.map(x => x.id));
+          if (Array.isArray(pedsRes)) idsWithPedido = new Set(pedsRes.map(x => x.id));
+          window._supaIdsWithCotizacion = idsWithCotizacion;
+          window._supaIdsWithPedido = idsWithPedido;
+        } catch (pdfFlagsErr) {
+          console.warn('[Sync] Advertencia obteniendo flags de PDFs de tickets:', pdfFlagsErr?.message);
+        }
 
-          if (cotsRes && cotsRes.data) {
-            idsWithCotizacion = new Set(cotsRes.data.map(x => x.id));
-          }
-          if (pedsRes && pedsRes.data) {
-            idsWithPedido = new Set(pedsRes.data.map(x => x.id));
-          }
-
-          if (tktRes.data && Array.isArray(tktRes.data)) {
-            const comsMap = new Map();
-            if (comsRes.data && Array.isArray(comsRes.data)) {
-              comsRes.data.forEach(c => comsMap.set(c.id, c));
-            }
-            const cotIntMap = new Map();
-            if (cotIntRes && cotIntRes.data && Array.isArray(cotIntRes.data)) {
-              cotIntRes.data.forEach(ci => cotIntMap.set(ci.id, ci));
-            }
-            ticketsDb = tktRes.data.map(t => {
-              const c = comsMap.get(t.id);
-              const ci = cotIntMap.get(t.id);
-              return {
-                ...t,
-                comentarios_internos: c?.comentarios_internos || [],
-                comentarios_clientes: c?.comentarios_clientes || [],
-                cotizacion_interna: ci?.cotizacion_interna || null,
-                cot_linea: ci?.cot_linea || null,
-                cot_tipo_cliente: ci?.cot_tipo_cliente || null,
-                cot_subtotal: ci?.cot_subtotal || null,
-                cot_iva: ci?.cot_iva || null,
-                cot_total: ci?.cot_total || null,
-                cot_moneda: ci?.cot_moneda || null,
-                cot_descuento_total: ci?.cot_descuento_total || null,
-                cot_subtotal_lista: ci?.cot_subtotal_lista || null,
-                cot_total_costo: ci?.cot_total_costo || null,
-                cot_margen_estimado: ci?.cot_margen_estimado || null,
-                clara_combustible: ci?.clara_combustible || null,
-                clara_casetas: ci?.clara_casetas || null,
-                clara_hospedaje: ci?.clara_hospedaje || null,
-                clara_alimentos: ci?.clara_alimentos || null,
-                clara_total: ci?.clara_total || null
-              };
-            });
-          }
-        } catch (fastErr) {
-          console.warn('[Sync] Reintentando carga de tickets por canal primario indexado...', fastErr?.message);
+        // 2. Descarga paginada 100% COMPLETA de tickets (sin truncamiento ni límite arbitrario)
+        try {
+          ticketsDb = await fetchTablePaginated('tickets', allTicketCols, 'id', true, null, 500, 45000);
+        } catch (fetchColsErr) {
+          console.warn('[Sync] Reintentando tickets con columnas base seguras...', fetchColsErr?.message);
+          const safeCols = 'id, folio, fecha, fecha_creacion, canal, contacto, asunto, cliente, sitio, solicitante, area, categoria, prioridad, asignado, descripcion, equipo, notas, estado, cotizacion_sap, cot_aceptada, motivo_rechazo, pedido_sap, created_at, fecha_cierre, monto_cotizacion, creado_por, fecha_modificacion, updated_at, modificado_por, comentarios_internos, comentarios_clientes, cotizacion_interna, envios, refacciones';
           try {
-            const { data: directLight, error: directErr } = await sb.from('tickets').select(lightCols).order('created_at', { ascending: false }).limit(1500);
-            if (!directErr && directLight) {
-              ticketsDb = directLight;
-            } else {
-              throw directErr || fastErr;
-            }
-          } catch (colErr2) {
-            console.warn('[Sync] Reintentando paginado seguro con orden indexado por ID...', colErr2?.message);
-            ticketsDb = await fetchTablePaginated('tickets', lightCols, 'id', true, null, 100, 30000);
+            ticketsDb = await fetchTablePaginated('tickets', safeCols, 'id', true, null, 500, 45000);
+          } catch (fetchSafeErr) {
+            console.warn('[Sync] Reintentando tickets con columnas ligeras estándar...', fetchSafeErr?.message);
+            const lightCols = 'id, folio, fecha, fecha_creacion, canal, contacto, asunto, cliente, sitio, solicitante, area, categoria, prioridad, asignado, descripcion, equipo, notas, estado, cotizacion_sap, cot_aceptada, motivo_rechazo, pedido_sap, created_at, fecha_cierre, monto_cotizacion, creado_por, fecha_modificacion, updated_at, modificado_por';
+            ticketsDb = await fetchTablePaginated('tickets', lightCols, 'id', true, null, 500, 45000);
           }
         }
       } catch (e) {
@@ -4780,7 +4838,7 @@ window.cargarDatosDeSupabase = function() {
           window.trackTelemetryEvent('Diag: Mapping Errors', { errors: mapErrors });
         }
         
-        // FUSIONAR CON CAMBIOS LOCALES PENDIENTES DE SINCRONIZAR
+        // FUSIONAR EXCLUSIVAMENTE CON CAMBIOS LOCALES PENDIENTES EN COLA (Sync Queue real)
         const queue = getSyncQueue();
         const pendingTickets = queue.filter(item => item.table === 'tickets');
         pendingTickets.forEach(item => {
@@ -4795,21 +4853,6 @@ window.cargarDatosDeSupabase = function() {
             mapped = mapped.filter(t => t.id !== item.data.id);
           }
         });
-
-        // ESTRATEGIA ANTI-PÉRDIDA: Preservar tickets que solo existen localmente y nunca se han sincronizado
-        try {
-          const localTickets = JSON.parse(localStorage.getItem('sapi_tickets') || '[]');
-          const unsyncedLocal = localTickets.filter(t => t && t._synced !== true);
-          unsyncedLocal.forEach(lt => {
-            const exists = mapped.some(m => m.id === lt.id);
-            if (!exists) {
-              console.log(`[Sync] Preservando ticket local no sincronizado: ${lt.id} (Folio: ${lt.folio})`);
-              mapped.push(lt);
-            }
-          });
-        } catch (e) {
-          console.error('[Sync] Error al preservar tickets locales no sincronizados:', e);
-        }
 
         // ESTRATEGIA ANTI-PÉRDIDA DE CREADOR: Preservar creador local si la nube viene vacía
         try {
@@ -4830,6 +4873,7 @@ window.cargarDatosDeSupabase = function() {
         } catch (e) {
           console.error('[Sync] Error al preservar creadores locales de tickets:', e);
         }
+
         // Deduplicación estricta por ID y Folio antes de persistir
         const seenSupaTktIds = new Set();
         const seenSupaTktFolios = new Set();
@@ -4846,6 +4890,10 @@ window.cargarDatosDeSupabase = function() {
 
         window._supaTickets = mapped;
         localStorage.setItem('sapi_tickets', JSON.stringify(mapped));
+        window.tickets = mapped;
+        if (typeof tickets !== 'undefined') {
+          tickets = mapped;
+        }
       } else {
         console.log('[Sync] No se recibieron tickets nuevos de la nube. Manteniendo datos locales.');
         window._supaTickets = null;
@@ -5911,7 +5959,9 @@ function setupRealtime() {
           if (payload.eventType === 'DELETE') {
             mapped = current.filter(t => t.id !== payload.old.id);
           } else {
-            const ticket = rowToTicket(payload.new);
+            const idsPed = window._supaIdsWithPedido || idsWithPedido || new Set();
+            const idsCot = window._supaIdsWithCotizacion || idsWithCotizacion || new Set();
+            const ticket = rowToTicket(payload.new, idsPed, idsCot);
             const idx = current.findIndex(t => t.id === ticket.id);
             if (idx > -1) {
               const oldTicket = current[idx];
@@ -5919,6 +5969,9 @@ function setupRealtime() {
               if ((!ticket.creadoPor || ticket.creadoPor === '—') && oldTicket.creadoPor && oldTicket.creadoPor !== '—') {
                 ticket.creadoPor = oldTicket.creadoPor;
               }
+              // Preservar marcadores PDF de tickets si el payload remoto no los trae
+              if (!ticket.pdfPedido && oldTicket.pdfPedido) ticket.pdfPedido = oldTicket.pdfPedido;
+              if (!ticket.pdfCotizacion && oldTicket.pdfCotizacion) ticket.pdfCotizacion = oldTicket.pdfCotizacion;
               // Comparar comentarios internos nuevos para notificaciones
               if (ticket.comentariosInternos && ticket.comentariosInternos.length > 0) {
                 const oldComments = oldTicket.comentariosInternos || [];
@@ -5948,7 +6001,9 @@ function setupRealtime() {
         } else {
           // Fallback (carga completa de la tabla)
           const current = window._supaTickets || JSON.parse(localStorage.getItem('sapi_tickets') || '[]');
-          mapped = data.map(rowToTicket);
+          const idsPed = window._supaIdsWithPedido || idsWithPedido || new Set();
+          const idsCot = window._supaIdsWithCotizacion || idsWithCotizacion || new Set();
+          mapped = data.map(r => rowToTicket(r, idsPed, idsCot));
           
           mapped.forEach(ticket => {
             const oldTicket = current.find(t => t.id === ticket.id);
@@ -5965,8 +6020,27 @@ function setupRealtime() {
             }
           });
         }
+
+        // Deduplicación estricta por ID y Folio
+        const seenIds = new Set();
+        const seenFols = new Set();
+        mapped = mapped.filter(t => {
+          if (!t) return false;
+          const tid = t.id ? String(t.id).trim() : null;
+          const tfol = t.folio ? String(t.folio).trim() : null;
+          if (tid && seenIds.has(tid)) return false;
+          if (tfol && seenFols.has(tfol)) return false;
+          if (tid) seenIds.add(tid);
+          if (tfol) seenFols.add(tfol);
+          return true;
+        });
+
         localStorage.setItem('sapi_tickets', JSON.stringify(mapped));
         window._supaTickets = mapped;
+        window.tickets = mapped;
+        if (typeof tickets !== 'undefined') {
+          tickets = mapped;
+        }
 
       } else if (tableName === 'ordenes') {
         let mapped = [];
@@ -6002,6 +6076,10 @@ function setupRealtime() {
         }
         localStorage.setItem('sapi_ordenes', JSON.stringify(mapped));
         window._supaOrdenes = mapped;
+        window.ordenes = mapped;
+        if (typeof ordenes !== 'undefined') {
+          ordenes = mapped;
+        }
 
       } else if (tableName === 'clara_transactions') {
         let mappedClara = [];
@@ -6143,8 +6221,25 @@ function setupRealtime() {
         if (!isFallback && payload.new) {
           const cfgId = payload.new.id;
           const cfgData = payload.new.data;
-          if (cfgId === 'main' && cfgData) {
+          if (cfgId === 'cotizador' && cfgData) {
+            localStorage.setItem('eurorep_cotizador_config', JSON.stringify(cfgData));
+            if (typeof window.aplicarConfigCotizador === 'function') {
+              window.aplicarConfigCotizador(cfgData);
+            }
+            if (typeof window.cargarConfigCotizador === 'function') {
+              window.cargarConfigCotizador();
+            }
+          } else if (cfgId === 'main' && cfgData) {
             localStorage.setItem('eurorep_config', JSON.stringify(cfgData));
+            if (cfgData.cotizador) {
+              localStorage.setItem('eurorep_cotizador_config', JSON.stringify(cfgData.cotizador));
+              if (typeof window.aplicarConfigCotizador === 'function') {
+                window.aplicarConfigCotizador(cfgData.cotizador);
+              }
+              if (typeof window.cargarConfigCotizador === 'function') {
+                window.cargarConfigCotizador();
+              }
+            }
           } else if (cfgId === 'roles' && cfgData) {
             localStorage.setItem('sapi_roles_config', JSON.stringify(cfgData));
             if (typeof window.cargarRolesDesdeStorage === 'function') window.cargarRolesDesdeStorage();
@@ -6711,7 +6806,7 @@ window.verDetallesSincronizacion = function() {
         <span style="display:inline-block;width:18px;height:18px;border:2.5px solid var(--accent, #e8820c);border-top-color:transparent;border-radius:50%;animation:sapi-spin 0.8s linear infinite;flex-shrink:0;margin-top:0.15rem;"></span>
         <div>
           <span style="font-weight:700; color:var(--text-primary,#111827);">Sincronizando con Supabase...</span>
-          <div id="sync-modal-progress-text" style="margin-top:0.2rem; font-size:0.82rem; color:var(--text-secondary,#4b5563);">Subiendo cambios locales y descargando las últimas actualizaciones. Por favor, espera...</div>
+          <div id="sync-modal-progress-text" style="margin-top:0.2rem; font-size:0.82rem; color:var(--text-secondary,#4b5563);">Subiendo cambios locales, renovando caché y descargando datos frescos. Por favor, espera...</div>
         </div>
       `;
 
@@ -6741,8 +6836,8 @@ window.verDetallesSincronizacion = function() {
         statusBanner.innerHTML = `
           <i data-lucide="check-circle" style="width:18px; height:18px; color:var(--green,#10b981); flex-shrink:0; margin-top:0.1rem;"></i>
           <div>
-            <span style="font-weight:700; color:var(--green,#10b981);">¡Sincronización completada con éxito!</span>
-            <div style="margin-top:0.2rem; font-size:0.82rem;">El sistema se encuentra sincronizado en tiempo real.</div>
+            <span style="font-weight:700; color:var(--green,#10b981);">¡Sincronización y Caché Actualizadas!</span>
+            <div style="margin-top:0.2rem; font-size:0.82rem;">Caché local renovada y datos 100% alineados con el servidor.</div>
             <div style="margin-top:0.4rem; font-size:0.78rem; font-weight:700; color:var(--green,#10b981);">Última sincronización: ${newLastSyncFormatted}</div>
           </div>
         `;

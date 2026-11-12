@@ -519,6 +519,14 @@ function actualizarBadgeDepuradorOrdenes() {
     if (badgeServ) badgeServ.textContent = countTotal;
     const badgePref = document.getElementById('badge-count-pref-ref');
     if (badgePref) badgePref.textContent = countTotal;
+    const badgeTab = document.getElementById('tab-badge-pref-depurar');
+    if (badgeTab) {
+      badgeTab.textContent = countTotal;
+      badgeTab.style.display = countTotal > 0 ? 'inline-block' : 'none';
+    }
+  } else {
+    const badgeTab = document.getElementById('tab-badge-pref-depurar');
+    if (badgeTab) badgeTab.style.display = 'none';
   }
 
   // Actualizar también la lista de manuales según el rol actual

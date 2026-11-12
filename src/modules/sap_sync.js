@@ -862,6 +862,357 @@ async function sincronizarConGitHub(modulo = 'all', btnEl = null) {
   }
 }
 
+// ==========================================
+// SINCRONIZACIÓN INCREMENTAL SAP (DELTA SYNC)
+// ==========================================
+let _deltaSyncIntervalId = null;
+
+async function ejecutarDeltaSyncSAP(btnElOrOptions = null) {
+  if (typeof window !== 'undefined' && window._sapDeltaSyncRunning) {
+    if (typeof _notify === 'function') _notify('⏳ Sincronización Delta SAP ya en curso...', 'info');
+    return { ok: false, error: 'already_running' };
+  }
+
+  let btnEl = null;
+  let silent = false;
+  let modulos = 'all';
+  let sinceParam = null;
+
+  if (btnElOrOptions) {
+    if ((typeof Element !== 'undefined' && btnElOrOptions instanceof Element) || (typeof HTMLElement !== 'undefined' && btnElOrOptions instanceof HTMLElement) || (btnElOrOptions && btnElOrOptions.tagName)) {
+      btnEl = btnElOrOptions;
+    } else if (typeof btnElOrOptions === 'object') {
+      btnEl = btnElOrOptions.btnEl || null;
+      silent = Boolean(btnElOrOptions.silent);
+      modulos = btnElOrOptions.modulos || 'all';
+      sinceParam = btnElOrOptions.since || null;
+    }
+  }
+
+  // Comprobar selectores en DOM si no se pasaron como opciones
+  if (!sinceParam && typeof document !== 'undefined') {
+    const windowEl = document.getElementById('cfg-sap-delta-window');
+    if (windowEl && windowEl.value) {
+      const val = Number(windowEl.value);
+      if (val > 0) {
+        sinceParam = new Date(Date.now() - val * 60 * 60 * 1000).toISOString();
+      } else if (val === -1 && typeof localStorage !== 'undefined') {
+        sinceParam = localStorage.getItem('sapi_last_sap_delta_sync') || null;
+      }
+    }
+  }
+
+  if (modulos === 'all' && typeof document !== 'undefined') {
+    const modEl = document.getElementById('cfg-sap-delta-modulos');
+    if (modEl && modEl.value) {
+      modulos = modEl.value;
+    }
+  }
+
+  if (typeof window !== 'undefined') window._sapDeltaSyncRunning = true;
+
+  const origHTML = btnEl ? btnEl.innerHTML : '';
+  if (btnEl) {
+    btnEl.innerHTML = '<i data-lucide="loader" class="btn-icon rotating"></i> Delta SAP...';
+    btnEl.disabled = true;
+    if (typeof lucide !== 'undefined') lucide.createIcons();
+  }
+
+  try {
+    let sinceIso = sinceParam;
+    if (!sinceIso) {
+      const lastSync = typeof localStorage !== 'undefined' ? localStorage.getItem('sapi_last_sap_delta_sync') : null;
+      if (lastSync) {
+        sinceIso = lastSync;
+      } else {
+        sinceIso = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+      }
+    }
+
+    const queryParams = new URLSearchParams({
+      since: sinceIso,
+      modulos: modulos
+    });
+
+    const endpoint = `/sap/delta-sync?${queryParams.toString()}`;
+    let response = null;
+
+    try {
+      response = await fetchSapApi(endpoint);
+    } catch (errApi) {
+      try {
+        response = await fetch(`/api${endpoint}`);
+      } catch (errRel) {
+        throw new Error(`No se pudo conectar con el servidor SAP: ${errApi.message}`);
+      }
+    }
+
+    if (!response || !response.ok) {
+      const errJson = response ? await response.json().catch(() => ({})) : {};
+      throw new Error(errJson.error || errJson.message || `Error HTTP ${response ? response.status : 'desconocido'}`);
+    }
+
+    const resultado = await response.json();
+    if (!resultado || !resultado.ok) {
+      throw new Error(resultado?.error || 'Respuesta inválida del servidor SAP');
+    }
+
+    const nowIso = new Date().toISOString();
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('sapi_last_sap_delta_sync', nowIso);
+    }
+
+    // 1. Cotizaciones
+    const cots = resultado.items?.cotizaciones || [];
+    if (cots.length > 0) {
+      let cotsCache = (typeof global !== 'undefined' && Array.isArray(global._cacheCotizacionesSap)) ? global._cacheCotizacionesSap : _cacheCotizacionesSap;
+      if (!Array.isArray(cotsCache)) cotsCache = [];
+      cots.forEach(c => {
+        const idx = cotsCache.findIndex(x => String(x.numero_cotizacion) === String(c.numero_cotizacion));
+        if (idx >= 0) {
+          cotsCache[idx] = { ...cotsCache[idx], ...c };
+        } else {
+          cotsCache.unshift(c);
+        }
+      });
+      _cacheCotizacionesSap = cotsCache;
+      if (typeof global !== 'undefined') {
+        global._cacheCotizacionesSap = cotsCache;
+        if (typeof global.saveCatalogOffline === 'function') {
+          await global.saveCatalogOffline('eurorep_cotizaciones_sap', cotsCache);
+        }
+      }
+    }
+
+    // 2. Pedidos
+    const peds = resultado.items?.pedidos || [];
+    if (peds.length > 0) {
+      let pedsCache = (typeof global !== 'undefined' && Array.isArray(global._cachePedidosSap)) ? global._cachePedidosSap : _cachePedidosSap;
+      if (!Array.isArray(pedsCache)) pedsCache = [];
+      peds.forEach(p => {
+        const idx = pedsCache.findIndex(x => String(x.numero_pedido) === String(p.numero_pedido));
+        if (idx >= 0) {
+          pedsCache[idx] = { ...pedsCache[idx], ...p };
+        } else {
+          pedsCache.unshift(p);
+        }
+      });
+      _cachePedidosSap = pedsCache;
+      if (typeof global !== 'undefined') {
+        global._cachePedidosSap = pedsCache;
+        if (typeof global.saveCatalogOffline === 'function') {
+          await global.saveCatalogOffline('eurorep_pedidos_sap', pedsCache);
+        }
+      }
+    }
+
+    // 3. Refacciones
+    const refs = resultado.items?.refacciones || [];
+    if (refs.length > 0) {
+      let refsDb = _getRefaccionesDb();
+      if (Array.isArray(refsDb)) {
+        refs.forEach(r => {
+          const idx = refsDb.findIndex(x => String(x.id || x.codigo) === String(r.id || r.codigo));
+          if (idx >= 0) {
+            refsDb[idx] = { ...refsDb[idx], ...r };
+          } else {
+            refsDb.unshift(r);
+          }
+        });
+        _setRefaccionesDb(refsDb);
+        if (typeof global !== 'undefined' && typeof global.saveCatalogOffline === 'function') {
+          await global.saveCatalogOffline('eurorep_refacciones', refsDb);
+        }
+        if (typeof window !== 'undefined' && typeof window.renderRefacciones === 'function') {
+          try { window.renderRefacciones(); } catch (e) {}
+        }
+      }
+    }
+
+    // 4. Clientes
+    const clis = resultado.items?.clientes || [];
+    if (clis.length > 0) {
+      let clisDb = _getClientesDb();
+      if (Array.isArray(clisDb)) {
+        clis.forEach(c => {
+          const idx = clisDb.findIndex(x => String(x.id) === String(c.id));
+          if (idx >= 0) {
+            clisDb[idx] = { ...clisDb[idx], ...c };
+          } else {
+            clisDb.unshift(c);
+          }
+        });
+        _setClientesDb(clisDb);
+        if (typeof global !== 'undefined' && typeof global.saveCatalogOffline === 'function') {
+          await global.saveCatalogOffline('eurorep_clientes', clisDb);
+        }
+        if (typeof window !== 'undefined' && typeof window.renderClientes === 'function') {
+          try { window.renderClientes(); } catch (e) {}
+        }
+      }
+    }
+
+    // 5. Refrescar componentes UI reactivamente
+    const doc = typeof document !== 'undefined' ? document : (typeof window !== 'undefined' ? window.document : null);
+    if (doc && typeof doc.getElementById === 'function') {
+      if (cots.length > 0 && typeof window !== 'undefined' && typeof window.poblarCotizacionesDropdown === 'function') {
+        const el = doc.getElementById('t-cotizacion-sap');
+        if (el) window.poblarCotizacionesDropdown(true, null, el.value || '');
+      }
+      if (peds.length > 0 && typeof window !== 'undefined' && typeof window.poblarPedidosDropdown === 'function') {
+        const el = doc.getElementById('t-pedido-sap');
+        if (el) window.poblarPedidosDropdown(true, null, el.value || '');
+      }
+    }
+    actualizarIndicadoresDeltaSyncUI(resultado);
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent !== 'undefined') {
+      try {
+        window.dispatchEvent(new CustomEvent('sap:delta-sync-completed', { detail: resultado }));
+      } catch (e) {}
+    }
+
+    const totalCambios = (resultado.cambios?.cotizaciones || 0) +
+                         (resultado.cambios?.pedidos || 0) +
+                         (resultado.cambios?.refacciones || 0) +
+                         (resultado.cambios?.clientes || 0);
+
+    const msTxt = resultado.duracion_ms ? ` (${resultado.duracion_ms}ms)` : '';
+
+    if (!silent && typeof _notify === 'function') {
+      if (totalCambios > 0) {
+        _notify(`⚡ Delta Sync completado${msTxt}: ${totalCambios} cambios actualizados en tiempo real.`, 'success');
+      } else {
+        _notify(`⚡ Delta Sync SAP${msTxt}: Todo al día. 0 cambios detectados.`, 'info');
+      }
+    }
+
+    return resultado;
+  } catch (err) {
+    console.error('[DeltaSync] Error:', err);
+    if (!silent && typeof _notify === 'function') {
+      _notify(`❌ Error en Delta Sync SAP: ${err.message}`, 'error');
+    }
+    return { ok: false, error: err.message };
+  } finally {
+    if (typeof window !== 'undefined') window._sapDeltaSyncRunning = false;
+    if (btnEl) {
+      btnEl.innerHTML = origHTML;
+      btnEl.disabled = false;
+      if (typeof lucide !== 'undefined') lucide.createIcons();
+    }
+  }
+}
+
+function iniciarDeltaSyncAutomatico(intervaloMinutos = 5) {
+  detenerDeltaSyncAutomatico();
+  const mins = Math.max(1, Number(intervaloMinutos) || 5);
+  _deltaSyncIntervalId = setInterval(async () => {
+    try {
+      await ejecutarDeltaSyncSAP({ silent: true });
+    } catch (e) {
+      console.warn('[DeltaSync Auto] Error periódico:', e.message);
+    }
+  }, mins * 60 * 1000);
+
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('sapi_auto_delta_sync_enabled', 'true');
+    localStorage.setItem('sapi_auto_delta_sync_interval', mins.toString());
+  }
+  actualizarIndicadoresDeltaSyncUI();
+  return true;
+}
+
+function detenerDeltaSyncAutomatico() {
+  if (_deltaSyncIntervalId) {
+    clearInterval(_deltaSyncIntervalId);
+    _deltaSyncIntervalId = null;
+  }
+  if (typeof localStorage !== 'undefined') {
+    localStorage.setItem('sapi_auto_delta_sync_enabled', 'false');
+  }
+  actualizarIndicadoresDeltaSyncUI();
+  return true;
+}
+
+function obtenerEstadoDeltaSync() {
+  const activo = Boolean(_deltaSyncIntervalId);
+  const intervaloMinutos = (typeof localStorage !== 'undefined' && localStorage.getItem('sapi_auto_delta_sync_interval'))
+    ? Number(localStorage.getItem('sapi_auto_delta_sync_interval'))
+    : 5;
+  const ultimoSync = typeof localStorage !== 'undefined' ? localStorage.getItem('sapi_last_sap_delta_sync') : null;
+  return {
+    activo,
+    intervaloMinutos,
+    ultimoSync
+  };
+}
+
+function toggleDeltaSyncAuto(checked) {
+  const doc = typeof document !== 'undefined' ? document : (typeof window !== 'undefined' ? window.document : null);
+  if (checked) {
+    const select = doc && typeof doc.getElementById === 'function' ? doc.getElementById('cfg-sap-delta-interval-select') : null;
+    const mins = select ? Number(select.value) || 5 : 5;
+    iniciarDeltaSyncAutomatico(mins);
+    if (typeof _notify === 'function') _notify(`⏱️ Sincronización automática activa cada ${mins} minutos.`, 'success');
+  } else {
+    detenerDeltaSyncAutomatico();
+    if (typeof _notify === 'function') _notify('⏹️ Sincronización automática desactivada.', 'info');
+  }
+}
+
+function actualizarIndicadoresDeltaSyncUI(resultado = null) {
+  const doc = typeof document !== 'undefined' ? document : (typeof window !== 'undefined' ? window.document : null);
+  if (!doc || typeof doc.getElementById !== 'function') return;
+
+  const lastTimeEl = doc.getElementById('sap-delta-last-time');
+  if (lastTimeEl) {
+    const lastSync = typeof localStorage !== 'undefined' ? localStorage.getItem('sapi_last_sap_delta_sync') : null;
+    if (lastSync) {
+      try {
+        const d = new Date(lastSync);
+        const fechaStr = d.toLocaleDateString('es-MX', { day: '2-digit', month: 'short' });
+        const horaStr = d.toLocaleTimeString('es-MX', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        lastTimeEl.textContent = `${fechaStr}, ${horaStr}`;
+      } catch (e) {
+        lastTimeEl.textContent = lastSync;
+      }
+    } else {
+      lastTimeEl.textContent = 'Nunca sincronizado';
+    }
+  }
+
+  const changesBadge = doc.getElementById('sap-delta-records-badge');
+  if (changesBadge) {
+    if (resultado && resultado.cambios) {
+      const total = (resultado.cambios.cotizaciones || 0) +
+                    (resultado.cambios.pedidos || 0) +
+                    (resultado.cambios.refacciones || 0) +
+                    (resultado.cambios.clientes || 0);
+      if (total > 0) {
+        changesBadge.textContent = `+${total} actualizados`;
+        changesBadge.style.background = 'rgba(16, 185, 129, 0.15)';
+        changesBadge.style.color = '#10b981';
+      } else {
+        changesBadge.textContent = 'Al día (0 cambios)';
+        changesBadge.style.background = 'rgba(59, 130, 246, 0.15)';
+        changesBadge.style.color = '#2563eb';
+      }
+    }
+  }
+
+  const autoSwitch = doc.getElementById('cfg-sap-delta-auto-switch');
+  const estado = obtenerEstadoDeltaSync();
+  if (autoSwitch) {
+    autoSwitch.checked = estado.activo;
+  }
+  const freqText = doc.getElementById('sap-delta-freq-text');
+  if (freqText) {
+    freqText.textContent = estado.activo ? `Cada ${estado.intervaloMinutos} min` : 'Manual';
+  }
+
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
 /**
  * Recarga el catálogo de refacciones directamente desde Supabase hacia IndexedDB (1-2s).
  * No consulta SAP; ideal cuando los datos ya están en la nube.
@@ -3222,6 +3573,12 @@ if (typeof window !== 'undefined') {
   window.checkPdfSapMatchCount = checkPdfSapMatchCount;
   window.validarCotizacionConSAP = validarCotizacionConSAP;
   window.syncSapCotizacionManual = syncSapCotizacionManual;
+  window.ejecutarDeltaSyncSAP = ejecutarDeltaSyncSAP;
+  window.iniciarDeltaSyncAutomatico = iniciarDeltaSyncAutomatico;
+  window.detenerDeltaSyncAutomatico = detenerDeltaSyncAutomatico;
+  window.obtenerEstadoDeltaSync = obtenerEstadoDeltaSync;
+  window.toggleDeltaSyncAuto = toggleDeltaSyncAuto;
+  window.actualizarIndicadoresDeltaSyncUI = actualizarIndicadoresDeltaSyncUI;
   const allModuleExports = {
     API_CONFIG,
     fetchSapApi,
@@ -3236,6 +3593,12 @@ if (typeof window !== 'undefined') {
     sincronizarConGitHub,
     recargarCatalogoRefacciones,
     sincronizarRefaccionEnVivo,
+    ejecutarDeltaSyncSAP,
+    iniciarDeltaSyncAutomatico,
+    detenerDeltaSyncAutomatico,
+    obtenerEstadoDeltaSync,
+    toggleDeltaSyncAuto,
+    actualizarIndicadoresDeltaSyncUI,
     renderLinkedCotizaciones,
     togglePasarCotizacionBtn,
     deleteLinkedCotizacion,
@@ -3259,6 +3622,11 @@ if (typeof window !== 'undefined') {
     syncSapCotizacionManual
   };
   window.SapSync = allModuleExports;
+
+  if (typeof localStorage !== 'undefined' && localStorage.getItem('sapi_auto_delta_sync_enabled') === 'true') {
+    const mins = Number(localStorage.getItem('sapi_auto_delta_sync_interval')) || 5;
+    iniciarDeltaSyncAutomatico(mins);
+  }
 }
 
 export {
@@ -3275,6 +3643,12 @@ export {
   sincronizarConGitHub,
   recargarCatalogoRefacciones,
   sincronizarRefaccionEnVivo,
+  ejecutarDeltaSyncSAP,
+  iniciarDeltaSyncAutomatico,
+  detenerDeltaSyncAutomatico,
+  obtenerEstadoDeltaSync,
+  toggleDeltaSyncAuto,
+  actualizarIndicadoresDeltaSyncUI,
   renderLinkedCotizaciones,
   togglePasarCotizacionBtn,
   deleteLinkedCotizacion,

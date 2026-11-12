@@ -204,7 +204,11 @@ function obtenerTodosLosPendientes() {
   const lista = [];
 
   // 1. TICKETS ABIERTOS / PENDIENTES
-  const tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets : [];
+  const tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets) && tickets.length > 0)
+    ? tickets
+    : ((typeof window !== 'undefined' && Array.isArray(window.tickets) && window.tickets.length > 0)
+      ? window.tickets
+      : ((typeof safeGetJSON === 'function' ? safeGetJSON('sapi_tickets', []) : (typeof window.safeGetJSON === 'function' ? window.safeGetJSON('sapi_tickets', []) : JSON.parse(localStorage.getItem('sapi_tickets') || '[]'))) || []));
   tkts.forEach(t => {
     if (!t) return;
     if (t.estado === 'Cerrado' || t.estado === 'Cancelado') return;
@@ -348,7 +352,11 @@ function obtenerTodosLosPendientes() {
   });
 
   // 2. ÓRDENES DE SERVICIO PENDIENTES
-  const ords = (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) ? ordenes : [];
+  const ords = (typeof ordenes !== 'undefined' && Array.isArray(ordenes) && ordenes.length > 0)
+    ? ordenes
+    : ((typeof window !== 'undefined' && Array.isArray(window.ordenes) && window.ordenes.length > 0)
+      ? window.ordenes
+      : ((typeof safeGetJSON === 'function' ? safeGetJSON('sapi_ordenes', []) : (typeof window.safeGetJSON === 'function' ? window.safeGetJSON('sapi_ordenes', []) : JSON.parse(localStorage.getItem('sapi_ordenes') || '[]'))) || []));
   ords.forEach(o => {
     if (!o) return;
     if (o.estado === 'Cerrada' || o.estado === 'Cancelada') return;

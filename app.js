@@ -351,11 +351,11 @@ setTimeout(() => {
     window.deduplicarOrdenesLocales();
   }
 }, 2000); // Eliminar duplicados fantasmas en segundo plano tras inicializar
-// Limpieza única de tickets fantasmas de la caché local debido a la reasignación de folios en Supabase
-if (typeof localStorage !== 'undefined' && !localStorage.getItem('eurorep_tickets_cleaned_v2')) {
+// Limpieza autoritativa v3 de tickets fantasmas de la caché local para paridad 100% con Supabase
+if (typeof localStorage !== 'undefined' && !localStorage.getItem('eurorep_tickets_cleaned_v3')) {
   localStorage.removeItem('sapi_tickets');
-  localStorage.setItem('eurorep_tickets_cleaned_v2', 'true');
-  console.log('[Deduplicar] Limpieza inicial única de tickets locales realizada para evitar fantasmas.');
+  localStorage.setItem('eurorep_tickets_cleaned_v3', 'true');
+  console.log('[Deduplicar] Limpieza v3 autoritativa ejecutada: Caché local de tickets purgada para sincronización limpia.');
 }
 let tickets = sanitizarColeccionDeduplicada(safeGetJSON('sapi_tickets', []), 'tickets');
 try { safeSetJSON('sapi_tickets', tickets); } catch (e) {}
@@ -935,6 +935,11 @@ async function procesarActualizacionSupabaseUI() {
       if (typeof renderServiciosProgramadosTecnico === 'function') renderServiciosProgramadosTecnico();
       if (typeof renderIdeasFallas === 'function') renderIdeasFallas();
       if (typeof window.renderManualesPorRol === 'function') window.renderManualesPorRol();
+    }
+    
+    // Actualizar vista de Junta de Revisión si está presente en el DOM
+    if (typeof window.renderJuntaRevision === 'function') {
+      try { window.renderJuntaRevision(); } catch(eJ) { console.warn('[App] Error al re-renderizar Junta de Revisión tras sync:', eJ); }
     }
     
     // Re-aplicar rol para asegurar que el role-switcher se muestre si el usuario recién se descargó
@@ -2706,8 +2711,33 @@ function cambiarPrioridadIdeaFalla(...args) {
 function sincronizarConGitHub(...args) {
   if (typeof window !== "undefined" && window.SapSync && typeof window.SapSync.sincronizarConGitHub === "function") return window.SapSync.sincronizarConGitHub(...args);
 }
+function ejecutarDeltaSyncSAP(...args) {
+  if (typeof window !== "undefined" && window.SapSync && typeof window.SapSync.ejecutarDeltaSyncSAP === "function") return window.SapSync.ejecutarDeltaSyncSAP(...args);
+  if (typeof window !== "undefined" && typeof window.ejecutarDeltaSyncSAP === "function" && window.ejecutarDeltaSyncSAP !== ejecutarDeltaSyncSAP) return window.ejecutarDeltaSyncSAP(...args);
+}
+function iniciarDeltaSyncAutomatico(...args) {
+  if (typeof window !== "undefined" && window.SapSync && typeof window.SapSync.iniciarDeltaSyncAutomatico === "function") return window.SapSync.iniciarDeltaSyncAutomatico(...args);
+  if (typeof window !== "undefined" && typeof window.iniciarDeltaSyncAutomatico === "function" && window.iniciarDeltaSyncAutomatico !== iniciarDeltaSyncAutomatico) return window.iniciarDeltaSyncAutomatico(...args);
+}
+function detenerDeltaSyncAutomatico(...args) {
+  if (typeof window !== "undefined" && window.SapSync && typeof window.SapSync.detenerDeltaSyncAutomatico === "function") return window.SapSync.detenerDeltaSyncAutomatico(...args);
+  if (typeof window !== "undefined" && typeof window.detenerDeltaSyncAutomatico === "function" && window.detenerDeltaSyncAutomatico !== detenerDeltaSyncAutomatico) return window.detenerDeltaSyncAutomatico(...args);
+}
+function toggleDeltaSyncAuto(...args) {
+  if (typeof window !== "undefined" && window.SapSync && typeof window.SapSync.toggleDeltaSyncAuto === "function") return window.SapSync.toggleDeltaSyncAuto(...args);
+  if (typeof window !== "undefined" && typeof window.toggleDeltaSyncAuto === "function" && window.toggleDeltaSyncAuto !== toggleDeltaSyncAuto) return window.toggleDeltaSyncAuto(...args);
+}
+function actualizarIndicadoresDeltaSyncUI(...args) {
+  if (typeof window !== "undefined" && window.SapSync && typeof window.SapSync.actualizarIndicadoresDeltaSyncUI === "function") return window.SapSync.actualizarIndicadoresDeltaSyncUI(...args);
+  if (typeof window !== "undefined" && typeof window.actualizarIndicadoresDeltaSyncUI === "function" && window.actualizarIndicadoresDeltaSyncUI !== actualizarIndicadoresDeltaSyncUI) return window.actualizarIndicadoresDeltaSyncUI(...args);
+}
 if (typeof window !== "undefined") {
   window.sincronizarConGitHub = sincronizarConGitHub;
+  window.ejecutarDeltaSyncSAP = ejecutarDeltaSyncSAP;
+  window.iniciarDeltaSyncAutomatico = iniciarDeltaSyncAutomatico;
+  window.detenerDeltaSyncAutomatico = detenerDeltaSyncAutomatico;
+  window.toggleDeltaSyncAuto = toggleDeltaSyncAuto;
+  window.actualizarIndicadoresDeltaSyncUI = actualizarIndicadoresDeltaSyncUI;
 }
 function guardarConfig(...args) {
   if (typeof window !== "undefined" && typeof window.guardarConfig === "function" && window.guardarConfig !== guardarConfig) {
@@ -3016,6 +3046,15 @@ function setupNav() {
         }
         if (view === 'preferencias') {
           if (typeof cargarConfig === 'function') cargarConfig();
+          try {
+            let savedPrefTab = 'cuenta';
+            if (typeof localStorage !== 'undefined') {
+              savedPrefTab = localStorage.getItem('eurorep_active_pref_tab') || 'cuenta';
+            }
+            if (typeof cambiarTabPreferencias === 'function') {
+              cambiarTabPreferencias(savedPrefTab);
+            }
+          } catch(e) {}
           if (typeof renderServiciosProgramadosTecnico === 'function') {
             renderServiciosProgramadosTecnico();
           }
@@ -3024,6 +3063,9 @@ function setupNav() {
           }
           if (typeof window.renderManualesPorRol === 'function') {
             window.renderManualesPorRol();
+          }
+          if (typeof actualizarBadgeDepuradorOrdenes === 'function') {
+            actualizarBadgeDepuradorOrdenes();
           }
         }
       } catch (err) {

@@ -40,9 +40,200 @@
             <div class="servicios-header-bar">
               <h2 class="desktop-only-heading">Todas las Órdenes</h2>
               <div class="servicios-actions-row">
-                <div class="search-bar mobile-search-bar">
+                <div class="ord-filters-dropdowns" style="display:flex; gap:0.5rem; flex-wrap:wrap; align-items:center;">
+                  <!-- Tipo Filter Dropdown -->
+                  <div class="tipo-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-tipo-filter" onclick="window.toggleOrdenTipoFilterMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="tag" style="width: 14px; height: 14px; flex-shrink: 0;"></i>
+                      <span id="label-ord-tipo-filter" style="font-weight: 500;">Todos los Tipos</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-tipo-filter" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: 280px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px -5px rgba(0,0,0,0.18); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Tipo de Servicio</span>
+                        <button type="button" onclick="window.setOrdenTipoFilter('')" style="background: none; border: none; color: var(--accent); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Limpiar</button>
+                      </div>
+                      <div id="ord-tipo-filter-options-list" style="display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto; padding-right: 2px;">
+                        <!-- Opciones de tipo dinámicas -->
+                      </div>
+                    </div>
+                    <select id="filter-ord-tipo" onchange="window.filtrarOrdenes('servicios')" style="display: none;">
+                      <option value="">Todos los Tipos</option>
+                    </select>
+                  </div>
+
+                  <!-- Supervisor / Responsable Filter Dropdown -->
+                  <div class="sup-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-sup-filter" onclick="window.toggleOrdenSupervisorFilterMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="user" style="width: 14px; height: 14px; flex-shrink: 0;"></i>
+                      <span id="label-ord-sup-filter" style="font-weight: 500;">Cualquier Supervisor</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-sup-filter" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; min-width: 240px; max-width: 280px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px -5px rgba(0,0,0,0.18); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Supervisor / Responsable</span>
+                        <button type="button" onclick="window.setOrdenSupervisorFilter('')" style="background: none; border: none; color: var(--accent); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Limpiar</button>
+                      </div>
+                      <div id="ord-sup-filter-options-list" style="display: flex; flex-direction: column; gap: 2px; max-height: 280px; overflow-y: auto; padding-right: 2px;">
+                        <!-- Opciones de supervisor dinámicas -->
+                      </div>
+                    </div>
+                    <select id="filter-ord-supervisor" onchange="window.filtrarOrdenes('servicios')" style="display: none;">
+                      <option value="">Cualquier Supervisor</option>
+                    </select>
+                  </div>
+
+                  <!-- Antigüedad Filter Dropdown -->
+                  <div class="antiguedad-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-antiguedad-filter" onclick="window.toggleOrdenAntiguedadFilterMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="clock" style="width: 14px; height: 14px; flex-shrink: 0;"></i>
+                      <span id="label-ord-antiguedad-filter">Antigüedad</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-antiguedad-filter" style="display: none; position: absolute; top: calc(100% + 6px); left: 0; min-width: 230px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.15); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Rango de Días</span>
+                        <button type="button" onclick="window.setOrdenAntiguedadFilter('')" style="background: none; border: none; color: var(--accent); font-size: 0.72rem; font-weight: 600; cursor: pointer; padding: 0;">Limpiar</button>
+                      </div>
+                      <div style="display: flex; gap: 3px; background: var(--bg-hover); padding: 3px; border-radius: 6px; margin-bottom: 0.5rem;">
+                        <button type="button" id="tab-ord-antiguedad-mod" class="ord-antiguedad-mode-btn" onclick="window.cambiarModoOrdenAntiguedad('mod')" style="flex: 1; padding: 0.3rem 0.4rem; font-size: 0.75rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: var(--bg-card); color: var(--accent); box-shadow: var(--shadow-sm); transition: all 0.15s;">Última Modif.</button>
+                        <button type="button" id="tab-ord-antiguedad-crea" class="ord-antiguedad-mode-btn" onclick="window.cambiarModoOrdenAntiguedad('crea')" style="flex: 1; padding: 0.3rem 0.4rem; font-size: 0.75rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: var(--text-muted); transition: all 0.15s;">Creación</button>
+                      </div>
+                      <div style="display: flex; flex-direction: column; gap: 2px;">
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="" onclick="window.setOrdenAntiguedadRango('')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: var(--bg-hover); color: var(--accent); font-size: 0.8rem; font-weight: 600; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>Todas las fechas</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px;" class="ord-antiguedad-check"></i>
+                        </button>
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="1_7" onclick="window.setOrdenAntiguedadRango('1_7')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>1 a 7 días</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-antiguedad-check"></i>
+                        </button>
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="8_15" onclick="window.setOrdenAntiguedadRango('8_15')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>8 a 15 días</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-antiguedad-check"></i>
+                        </button>
+                        <button type="button" class="ord-antiguedad-opt-row" data-rango="gt_15" onclick="window.setOrdenAntiguedadRango('gt_15')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <span>Más de 15 días</span>
+                          <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-antiguedad-check"></i>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <!-- Sort Dropdown -->
+                  <div class="sort-filter-dropdown" style="position: relative; display: inline-block;">
+                    <button type="button" id="btn-ord-sort" onclick="window.toggleOrdenSortMenu(event)" class="form-select" style="cursor: pointer; display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.4rem 0.65rem; font-size: 0.8rem; height: 38px; border-radius: 8px; user-select: none; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); transition: all 0.2s;">
+                      <i data-lucide="arrow-up-down" style="width: 14px; height: 14px; flex-shrink: 0; color: var(--accent);"></i>
+                      <span id="label-ord-sort" style="font-weight: 500;">Folio (Mayor)</span>
+                      <i data-lucide="chevron-down" style="width: 12px; height: 12px; opacity: 0.6; flex-shrink: 0;"></i>
+                    </button>
+                    <div id="menu-ord-sort" style="display: none; position: absolute; top: calc(100% + 6px); right: 0; min-width: 260px; background: var(--bg-card); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 30px -5px rgba(0,0,0,0.18); padding: 0.6rem; z-index: 1050;">
+                      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem; padding: 0 0.2rem;">
+                        <span style="font-size: 0.72rem; font-weight: 700; text-transform: uppercase; color: var(--text-muted); letter-spacing: 0.5px;">Ordenar por</span>
+                        <div style="display: flex; gap: 2px; background: var(--bg-hover); padding: 2px; border-radius: 6px;">
+                          <button type="button" id="btn-ord-sort-dir-desc" onclick="window.setOrdenSortDirection('desc')" style="padding: 0.2rem 0.45rem; font-size: 0.72rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: var(--bg-card); color: var(--accent); box-shadow: var(--shadow-sm); transition: all 0.15s;">↓ Desc</button>
+                          <button type="button" id="btn-ord-sort-dir-asc" onclick="window.setOrdenSortDirection('asc')" style="padding: 0.2rem 0.45rem; font-size: 0.72rem; font-weight: 600; border: none; border-radius: 4px; cursor: pointer; background: transparent; color: var(--text-muted); transition: all 0.15s;">↑ Asc</button>
+                        </div>
+                      </div>
+                      <div style="display: flex; flex-direction: column; gap: 2px; max-height: 290px; overflow-y: auto; padding-right: 2px;">
+                        <button type="button" class="ord-sort-opt-row" data-col="id" onclick="window.seleccionarColumnaOrdenServicio('id')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: var(--bg-hover); color: var(--accent); font-size: 0.8rem; font-weight: 600; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="hash" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Folio</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">Mayor a Menor</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="fecha-mod" onclick="window.seleccionarColumnaOrdenServicio('fecha-mod')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="clock" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Última Modif.</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">Más reciente</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="fecha" onclick="window.seleccionarColumnaOrdenServicio('fecha')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="calendar" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Fecha Creación</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">Más reciente</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="cliente" onclick="window.seleccionarColumnaOrdenServicio('cliente')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="building" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Cliente</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="tecnico" onclick="window.seleccionarColumnaOrdenServicio('tecnico')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="user" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Responsables</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="tipo" onclick="window.seleccionarColumnaOrdenServicio('tipo')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="tag" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Tipo</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="estado" onclick="window.seleccionarColumnaOrdenServicio('estado')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="activity" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Estado</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="modelo" onclick="window.seleccionarColumnaOrdenServicio('modelo')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="truck" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Modelo</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                        <button type="button" class="ord-sort-opt-row" data-col="ubicacion" onclick="window.seleccionarColumnaOrdenServicio('ubicacion')" style="display: flex; justify-content: space-between; align-items: center; padding: 0.45rem 0.6rem; border-radius: 6px; border: none; background: transparent; color: var(--text-primary); font-size: 0.8rem; font-weight: 500; cursor: pointer; text-align: left; transition: all 0.15s;">
+                          <div style="display: flex; align-items: center; gap: 0.5rem;">
+                            <i data-lucide="map-pin" style="width: 14px; height: 14px; opacity: 0.8;"></i>
+                            <span>Ubicación</span>
+                          </div>
+                          <div style="display: flex; align-items: center; gap: 0.4rem;">
+                            <span class="ord-sort-opt-sublabel" style="font-size: 0.7rem; opacity: 0.8;">A → Z</span>
+                            <i data-lucide="check" style="width: 13px; height: 13px; display: none;" class="ord-sort-check"></i>
+                          </div>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="search-bar mobile-search-bar" style="margin:0; min-width:180px; max-width:240px;">
                   <i data-lucide="search" class="search-icon"></i>
-                  <input type="text" id="search-servicios" placeholder="Buscar por Folio, Ticket, Cliente, Ubicación..." oninput="debouncedFiltrarOrdenes('servicios')" autocomplete="off" />
+                  <input type="text" id="search-servicios" placeholder="Buscar orden..." oninput="debouncedFiltrarOrdenes('servicios')" autocomplete="off" style="height:38px; border-radius:8px;" />
                 </div>
                 <div class="servicios-action-buttons">
                   <button type="button" id="btn-exportar-ordenes-excel" class="btn-secondary btn-exportar-compact" onclick="window.exportarOrdenesAExcel()" title="Exportar lista actual de órdenes de servicio a Excel (.xlsx)">
