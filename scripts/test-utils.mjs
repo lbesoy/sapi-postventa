@@ -2121,6 +2121,9 @@ const {
   copiarTablaCotizacionExcel,
   descargarCsvCotizacionExcel,
   mostrarModalVistaExcel,
+  generarHtmlCotizacionPdf,
+  exportarCotizacionInternaPdf,
+  mostrarModalExportarCotizacionPdf,
   agregarItemCotizacionTicket,
   eliminarItemCotizacionTicket,
   actualizarItemCotizacionTicket,
@@ -2163,6 +2166,9 @@ assert.equal(typeof toggleIvaCotizacionTicket, 'function', 'toggleIvaCotizacionT
 assert.equal(typeof recalcularCotizacionTicket, 'function', 'recalcularCotizacionTicket debe ser función');
 assert.equal(typeof guardarCotizacionInternaTicket, 'function', 'guardarCotizacionInternaTicket debe ser función');
 assert.equal(typeof limpiarCotizacionInternaTicket, 'function', 'limpiarCotizacionInternaTicket debe ser función');
+assert.equal(typeof generarHtmlCotizacionPdf, 'function', 'generarHtmlCotizacionPdf debe ser función');
+assert.equal(typeof exportarCotizacionInternaPdf, 'function', 'exportarCotizacionInternaPdf debe ser función');
+assert.equal(typeof mostrarModalExportarCotizacionPdf, 'function', 'mostrarModalExportarCotizacionPdf debe ser función');
 
 // Test B: renderComentariosInternosHtml genera HTML válido para ticket de prueba
 const dummyTicket = {
@@ -2238,6 +2244,21 @@ assert.equal(draftTest.total, 8500, 'Total sin IVA debe ser igual al subtotal');
 
 toggleIvaCotizacionTicket('t-test-1', true);
 assert.equal(draftTest.iva, 1360, 'IVA reactivado debe ser 1360');
+
+// Test D1: Generación y Plantilla de Documento PDF de Cotización
+if (typeof generarHtmlCotizacionPdf === 'function') {
+  global.tickets = [{ id: 't-test-1', folio: 'TKT-100', cliente: 'CEMEX Concretos', maquinaria: 'Bomba Putzmeister', estado: 'Refacciones' }];
+  if (global.window) global.window.tickets = global.tickets;
+  const htmlCliente = generarHtmlCotizacionPdf('t-test-1', { modo: 'cliente' });
+  assert.ok(htmlCliente && (htmlCliente.includes('Eurorep') || htmlCliente.includes('EURO')), 'El PDF debe contener branding EUROREP');
+  assert.ok(htmlCliente.includes('CEMEX Concretos'), 'El PDF debe incluir el nombre del cliente');
+  assert.ok(htmlCliente.includes('Filtro Hidráulico'), 'El PDF debe incluir las partidas');
+  assert.ok(htmlCliente.includes('9,860.00'), 'El PDF debe contener el total cotizado con IVA');
+  assert.ok(!htmlCliente.includes('TARJETA CLARA'), 'El PDF comercial para cliente no debe incluir el anexo de Clara');
+
+  const htmlCompleto = generarHtmlCotizacionPdf('t-test-1', { modo: 'completo' });
+  assert.ok(htmlCompleto.includes('TARJETA CLARA'), 'El PDF completo interno debe incluir el anexo de Clara');
+}
 
 // Test E: Serialización y Deserialización de cotización interna en notas (supabaseSync)
 if (typeof window.extraerCotizacionInternaDeNotas === 'function' && typeof window.inyectarCotizacionInternaEnNotas === 'function') {

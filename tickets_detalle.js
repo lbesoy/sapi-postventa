@@ -751,6 +751,9 @@ function renderCotizadorInternoTicketHtml(t) {
               </div>
             </div>
             <div style="display: flex; align-items: center; gap: 6px;">
+              <button type="button" class="btn-secondary" onclick="window.mostrarModalExportarCotizacionPdf('${t.id}')" style="padding: 0.3rem 0.75rem; font-size: 0.74rem; font-weight: 700; background: #ffffff; border: 1px solid rgba(220, 38, 38, 0.35); color: #dc2626; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; box-shadow: var(--shadow-sm);" title="Exportar Cotización en PDF">
+                <i data-lucide="file-text" style="width: 13px; height: 13px;"></i> PDF
+              </button>
               <button type="button" class="btn-primary" onclick="window.activarEdicionCotizacionTicket('${t.id}')" style="padding: 0.3rem 0.8rem; font-size: 0.74rem; font-weight: 700; background: #2563eb; border-color: #2563eb; color: #ffffff; border-radius: 5px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; box-shadow: var(--shadow-sm);">
                 <i data-lucide="edit-3" style="width: 12px; height: 12px;"></i> Modificar Cotización
               </button>
@@ -932,6 +935,9 @@ function renderCotizadorInternoTicketHtml(t) {
               <button type="button" class="btn-primary" onclick="window.copiarTablaCotizacionExcel('${t.id}')" style="padding: 0.32rem 0.75rem; font-size: 0.76rem; font-weight: 700; background: #16a34a; border-color: #16a34a; color: #ffffff; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.12);" title="Copiar tabla completa formateada para pegar en Excel o Sheets con Ctrl+V">
                 <i data-lucide="clipboard-copy" style="width: 14px; height: 14px;"></i> 📋 Copiar para Excel
               </button>
+              <button type="button" class="btn-secondary" onclick="window.mostrarModalExportarCotizacionPdf('${t.id}')" style="padding: 0.32rem 0.75rem; font-size: 0.76rem; font-weight: 700; background: #dc2626; border-color: #dc2626; color: #ffffff; border-radius: 5px; display: inline-flex; align-items: center; gap: 5px; cursor: pointer; box-shadow: 0 1px 2px rgba(0,0,0,0.12);" title="Exportar cotización en formato PDF">
+                <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> 📄 Exportar PDF
+              </button>
               <button type="button" class="btn-secondary" onclick="window.descargarCsvCotizacionExcel('${t.id}')" style="padding: 0.32rem 0.65rem; font-size: 0.74rem; font-weight: 600; border-radius: 5px; display: inline-flex; align-items: center; gap: 4px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); cursor: pointer;" title="Descargar archivo CSV compatible con Excel">
                 <i data-lucide="download" style="width: 13px; height: 13px;"></i> CSV
               </button>
@@ -1004,9 +1010,12 @@ function renderCotizadorInternoTicketHtml(t) {
                 </button>
               </div>
               
-              <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
                 <button type="button" class="btn-secondary" onclick="window.copiarTablaCotizacionExcel('${t.id}')" style="padding: 0.42rem 0.85rem; font-size: 0.78rem; font-weight: 600; display: inline-flex; align-items: center; gap: 5px;">
                   <i data-lucide="clipboard-copy" style="width: 14px; height: 14px;"></i> Copiar para Excel
+                </button>
+                <button type="button" class="btn-secondary" onclick="window.mostrarModalExportarCotizacionPdf('${t.id}')" style="padding: 0.42rem 0.85rem; font-size: 0.78rem; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; color: #dc2626; border-color: rgba(220, 38, 38, 0.35); background: rgba(220, 38, 38, 0.05);" title="Descargar documento PDF de la cotización">
+                  <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> Exportar PDF
                 </button>
                 <button type="button" class="btn-primary" onclick="window.activarEdicionCotizacionTicket('${t.id}')" style="background: #2563eb; border-color: #2563eb; color: #ffffff; padding: 0.45rem 1.15rem; font-size: 0.82rem; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 6px; box-shadow: var(--shadow-sm);">
                   <i data-lucide="edit-3" style="width: 15px; height: 15px;"></i> Modificar Cotización
@@ -1026,7 +1035,10 @@ function renderCotizadorInternoTicketHtml(t) {
                 ` : ''}
               </div>
               
-              <div style="display: flex; align-items: center; gap: 0.5rem;">
+              <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+                <button type="button" class="btn-secondary" onclick="window.mostrarModalExportarCotizacionPdf('${t.id}')" style="padding: 0.48rem 0.85rem; font-size: 0.8rem; font-weight: 600; display: inline-flex; align-items: center; gap: 5px; color: #dc2626; border: 1px solid rgba(220, 38, 38, 0.3); background: rgba(220, 38, 38, 0.04);" title="Generar documento PDF preliminar">
+                  <i data-lucide="file-text" style="width: 14px; height: 14px;"></i> PDF Preliminar
+                </button>
                 <button type="button" class="btn-primary" id="btn-guardar-cot-interna-${t.id}" onclick="window.guardarCotizacionInternaTicket('${t.id}')" style="background: var(--green); border-color: var(--green); padding: 0.48rem 1.25rem; font-size: 0.84rem; font-weight: 700; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; border-radius: 6px; box-shadow: 0 2px 6px rgba(22, 163, 74, 0.25);">
                   <i data-lucide="save" style="width: 16px; height: 16px;"></i> Guardar Cotización Interna
                 </button>
@@ -1635,6 +1647,620 @@ function mostrarModalVistaExcel(ticketId) {
 
   document.body.appendChild(overlay);
   if (window.lucide && window.lucide.createIcons) window.lucide.createIcons({ root: overlay });
+}
+
+function generarHtmlCotizacionPdf(ticketId, opciones = {}) {
+  const pool = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets : ((typeof window !== 'undefined' && Array.isArray(window.tickets)) ? window.tickets : ((typeof globalThis !== 'undefined' && Array.isArray(globalThis.tickets)) ? globalThis.tickets : []));
+  const t = pool.find(x => x && (x.id === ticketId || x.folio === ticketId));
+  if (!t) return null;
+
+  const tempCot = (typeof window !== 'undefined' && window._tempCotizaciones) ? window._tempCotizaciones : ((typeof globalThis !== 'undefined' && globalThis._tempCotizaciones) ? globalThis._tempCotizaciones : {});
+  const draft = (tempCot && tempCot[ticketId]) || t.cotizacionInterna;
+  if (!draft || !Array.isArray(draft.items) || draft.items.length === 0) return null;
+
+  const esCompleto = opciones.modo === 'completo';
+  const asis = draft.asistente || {};
+  const formatMoney = (val) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(val || 0);
+
+  const fechaEmision = new Date().toLocaleDateString('es-MX', {
+    day: '2-digit',
+    month: 'long',
+    year: 'numeric'
+  });
+
+  const folioDoc = t.folio || t.id;
+  const clienteNombre = t.cliente || t.empresa || 'Cliente General';
+  const ubicacionObra = t.obra || t.ubicacion || asis.destino || 'En Sitio / Obra';
+  const maquinaria = t.maquinaria || t.modelo || 'Equipo / Maquinaria';
+  const serie = t.serie || 'S/N';
+  const horometro = t.horometro ? `${t.horometro} hrs` : 'No especificado';
+  const lineaDesc = {
+    'CON': 'Construcción y Concreto',
+    'MIN': 'Minería y Agregados',
+    'IND': 'Industrial',
+    'AGR': 'Agrícola',
+    'REN': 'Rentas y Equipos'
+  }[draft.linea] || draft.linea || 'General';
+
+  const esc = typeof safeEscapeHTML === 'function' ? safeEscapeHTML : (typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || '')));
+  const modificadoPor = draft.modificadoPor || (typeof window.getCurrentUserDisplayName === 'function' ? window.getCurrentUserDisplayName() : 'Eurorep Postventa');
+
+  // Partidas
+  const rowsHtml = draft.items.map((item, idx) => {
+    const pUnit = Number(item.precioUnitario) || 0;
+    const descPct = Number(item.descuentoPct) || 0;
+    const subtotal = Number(item.subtotal) || 0;
+    const canti = Number(item.cantidad) || 1;
+    const tipoLabel = {
+      'mo': 'Mano de Obra',
+      'refaccion': 'Refacción',
+      'viaticos': 'Viáticos / Traslado'
+    }[item.tipo] || 'Concepto';
+
+    const clave = esc(item.clave || item.codigo || 'S/C');
+    const desc = esc(item.descripcion || item.nombre || 'Sin descripción');
+
+    return `
+      <tr style="border-bottom: 1px solid #e2e8f0; font-size: 8.5pt;">
+        <td style="padding: 7px 6px; text-align: center; color: #64748b; font-weight: 600;">${idx + 1}</td>
+        <td style="padding: 7px 6px; text-align: center;">
+          <span style="font-size: 7pt; font-weight: 700; padding: 2px 6px; border-radius: 3px; background: #f1f5f9; color: #334155; text-transform: uppercase;">
+            ${tipoLabel}
+          </span>
+        </td>
+        <td style="padding: 7px 6px; font-family: monospace; font-size: 8pt; color: #334155; font-weight: 600;">${clave}</td>
+        <td style="padding: 7px 8px; color: #1e293b; line-height: 1.35; font-weight: 500;">${desc}</td>
+        <td style="padding: 7px 6px; text-align: center; font-weight: 600;">${canti} ${item.unidad || 'PZA'}</td>
+        <td style="padding: 7px 6px; text-align: right; color: #475569;">${formatMoney(pUnit)}</td>
+        <td style="padding: 7px 6px; text-align: center; color: ${descPct > 0 ? '#dc2626' : '#94a3b8'}; font-weight: ${descPct > 0 ? '700' : '400'};">
+          ${descPct > 0 ? `${descPct}%` : '—'}
+        </td>
+        <td style="padding: 7px 8px; text-align: right; font-weight: 700; color: #0f172a;">${formatMoney(subtotal)}</td>
+      </tr>
+    `;
+  }).join('');
+
+  // Parámetros operativos (si existen)
+  let paramsAsistenteHtml = '';
+  if (asis && (asis.diasProyecto || asis.numPersonas || asis.km)) {
+    const kmTotal = (Number(asis.km) || 0) * (asis.idaYVueltaKm !== false ? 2 : 1);
+    paramsAsistenteHtml = `
+      <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px; padding: 7px 12px; margin-bottom: 12px; display: flex; justify-content: space-between; align-items: center; font-size: 8pt; color: #475569;">
+        <div><strong>Logística Operativa:</strong> ${asis.numPersonas || 1} técnico(s) · ${asis.diasProyecto || 1} día(s) de servicio</div>
+        <div><strong>Trayecto:</strong> ${esc(asis.origen || 'CDMX')} ➔ ${esc(asis.destino || ubicacionObra)} ${kmTotal > 0 ? `(${kmTotal} km totales)` : ''}</div>
+      </div>
+    `;
+  }
+
+  // Anexo interno de Clara (si esCompleto)
+  let anexoClaraHtml = '';
+  if (esCompleto) {
+    const sumTotalCosto = draft.sumTotalCosto || (Array.isArray(draft.items) ? draft.items.reduce((acc, it) => acc + (Number(it.totalCosto) || 0), 0) : 0);
+    const margenEstimado = (draft.subtotal || 0) - sumTotalCosto;
+    const margenPct = draft.subtotal > 0 ? (margenEstimado / draft.subtotal * 100) : 0;
+    const kmTotal = (Number(asis.km) || 0) * (asis.idaYVueltaKm !== false ? 2 : 1);
+
+    anexoClaraHtml = `
+      <div style="margin-top: 18px; border: 1.5px dashed #e8820c; border-radius: 8px; padding: 12px; background: #fffaf0; page-break-inside: avoid;">
+        <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #fed7aa; padding-bottom: 6px; margin-bottom: 8px;">
+          <span style="font-weight: 800; font-size: 9pt; color: #9a3412; text-transform: uppercase; letter-spacing: 0.5px;">
+            🔒 ANEXO INTERNO DE OPERACIONES: TARJETA CLARA Y COSTOS EUROREP
+          </span>
+          <span style="font-size: 7.5pt; font-weight: 700; color: #c2410c; background: #ffedd5; padding: 2px 7px; border-radius: 4px;">USO INTERNO EXCLUSIVO</span>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; font-size: 8pt; margin-bottom: 8px;">
+          <div style="background: #ffffff; padding: 6px 8px; border-radius: 4px; border: 1px solid #fed7aa;">
+            <div style="color: #78350f; font-size: 7pt; text-transform: uppercase;">Combustible Clara:</div>
+            <div style="font-weight: 700; color: #9a3412;">${formatMoney(draft.claraCombustible || 0)}</div>
+            <div style="font-size: 6.5pt; color: #94a3b8;">${kmTotal} km @ ${asis.rendimientoKml || 9} km/l</div>
+          </div>
+          <div style="background: #ffffff; padding: 6px 8px; border-radius: 4px; border: 1px solid #fed7aa;">
+            <div style="color: #78350f; font-size: 7pt; text-transform: uppercase;">Casetas de Autopista:</div>
+            <div style="font-weight: 700; color: #9a3412;">${formatMoney(draft.claraCasetas || 0)}</div>
+          </div>
+          <div style="background: #ffffff; padding: 6px 8px; border-radius: 4px; border: 1px solid #fed7aa;">
+            <div style="color: #78350f; font-size: 7pt; text-transform: uppercase;">Hospedaje de Técnicos:</div>
+            <div style="font-weight: 700; color: #9a3412;">${formatMoney(draft.claraHospedaje || 0)}</div>
+          </div>
+          <div style="background: #ffffff; padding: 6px 8px; border-radius: 4px; border: 1px solid #fed7aa;">
+            <div style="color: #78350f; font-size: 7pt; text-transform: uppercase;">Viáticos Alimentos:</div>
+            <div style="font-weight: 700; color: #9a3412;">${formatMoney(draft.claraAlimentos || 0)}</div>
+          </div>
+        </div>
+        <div style="display: flex; justify-content: space-between; align-items: center; background: #ffedd5; padding: 6px 10px; border-radius: 4px; font-size: 8.5pt;">
+          <div>
+            <strong style="color: #9a3412;">TOTAL SOLICITUD CLARA:</strong> 
+            <span style="font-weight: 800; color: #7c2d12; margin-left: 4px;">${formatMoney(draft.claraTotal || 0)}</span>
+          </div>
+          <div style="text-align: right; font-size: 8pt; color: #78350f;">
+            Costo Directo Eurorep: <strong>${formatMoney(sumTotalCosto)}</strong> · Margen Estimado: <strong style="color: #15803d;">${formatMoney(margenEstimado)} (${margenPct.toFixed(1)}%)</strong>
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <title>Cotización ${esc(folioDoc)} - Eurorep</title>
+  <style>
+    @page {
+      size: letter portrait;
+      margin: 10mm 12mm 12mm 12mm;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      margin: 0;
+      padding: 0;
+      font-size: 9pt;
+      line-height: 1.4;
+    }
+    .header-container {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      border-bottom: 2.5px solid #e8820c;
+      padding-bottom: 12px;
+      margin-bottom: 14px;
+    }
+    .company-brand {
+      display: flex;
+      flex-direction: column;
+    }
+    .company-name {
+      font-size: 20pt;
+      font-weight: 900;
+      color: #0f172a;
+      letter-spacing: -0.5px;
+      line-height: 1;
+    }
+    .company-name span {
+      color: #e8820c;
+    }
+    .company-tagline {
+      font-size: 7.5pt;
+      color: #64748b;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-top: 4px;
+      font-weight: 600;
+    }
+    .doc-badge-box {
+      text-align: right;
+    }
+    .doc-title {
+      font-size: 13pt;
+      font-weight: 900;
+      color: #0f172a;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 2px;
+    }
+    .doc-folio {
+      font-size: 11pt;
+      font-weight: 800;
+      color: #e8820c;
+      margin-bottom: 4px;
+    }
+    .doc-meta {
+      font-size: 7.5pt;
+      color: #64748b;
+    }
+    .info-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 10px 14px;
+      margin-bottom: 12px;
+      font-size: 8.5pt;
+    }
+    .info-block div {
+      margin-bottom: 3px;
+    }
+    .info-label {
+      color: #64748b;
+      font-weight: 600;
+      display: inline-block;
+      min-width: 90px;
+    }
+    .info-val {
+      color: #0f172a;
+      font-weight: 700;
+    }
+    table.items-table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 6px;
+      margin-bottom: 12px;
+    }
+    table.items-table th {
+      background: #0f172a;
+      color: #ffffff;
+      padding: 7px 6px;
+      font-size: 8pt;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+    .totals-container {
+      display: flex;
+      justify-content: flex-end;
+      margin-top: 4px;
+      margin-bottom: 14px;
+      page-break-inside: avoid;
+    }
+    .totals-table {
+      width: 280px;
+      border-collapse: collapse;
+      font-size: 8.5pt;
+    }
+    .totals-table td {
+      padding: 4px 8px;
+    }
+    .totals-table tr.total-row {
+      background: #0f172a;
+      color: #ffffff;
+      font-weight: 900;
+      font-size: 11pt;
+    }
+    .totals-table tr.total-row td {
+      padding: 8px 10px;
+    }
+    .conditions-box {
+      border-top: 1px solid #cbd5e1;
+      padding-top: 10px;
+      margin-top: 8px;
+      font-size: 7.5pt;
+      color: #475569;
+      line-height: 1.45;
+      page-break-inside: avoid;
+    }
+    .signatures-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 40px;
+      margin-top: 24px;
+      padding-top: 10px;
+      page-break-inside: avoid;
+    }
+    .sig-box {
+      text-align: center;
+      border-top: 1px solid #94a3b8;
+      padding-top: 6px;
+      font-size: 8pt;
+      color: #334155;
+    }
+  </style>
+</head>
+<body>
+  <!-- ENCABEZADO -->
+  <div class="header-container">
+    <div class="company-brand">
+      <div class="company-name">EURO<span>REP</span></div>
+      <div class="company-tagline">Soluciones Integrales en Maquinaria y Postventa</div>
+      <div style="font-size: 7.5pt; color: #64748b; margin-top: 4px;">
+        Eurorep S.A. de C.V. · Ciudad de México, México
+      </div>
+    </div>
+    <div class="doc-badge-box">
+      <div class="doc-title">Cotización de Servicios</div>
+      <div class="doc-folio">FOLIO: ${esc(folioDoc)}</div>
+      <div class="doc-meta"><strong>Emisión:</strong> ${fechaEmision}</div>
+      <div class="doc-meta"><strong>Vigencia:</strong> 15 Días Naturales</div>
+      <div class="doc-meta"><strong>Moneda:</strong> Pesos Mexicanos (MXN)</div>
+    </div>
+  </div>
+
+  <!-- DATOS DE CLIENTE Y SERVICIO -->
+  <div class="info-grid">
+    <div class="info-block">
+      <div><span class="info-label">Cliente:</span> <span class="info-val">${esc(clienteNombre)}</span></div>
+      <div><span class="info-label">Sitio / Obra:</span> <span class="info-val">${esc(ubicacionObra)}</span></div>
+      <div><span class="info-label">Atención:</span> <span class="info-val">${esc(t.contacto || t.solicitante || 'A quien corresponda')}</span></div>
+      <div><span class="info-label">Tipo Cliente:</span> <span class="info-val">${esc(draft.tipoCliente || 'Externo')}</span></div>
+    </div>
+    <div class="info-block">
+      <div><span class="info-label">Equipo:</span> <span class="info-val">${esc(maquinaria)}</span></div>
+      <div><span class="info-label">No. Serie:</span> <span class="info-val">${esc(serie)}</span></div>
+      <div><span class="info-label">Horómetro:</span> <span class="info-val">${esc(horometro)}</span></div>
+      <div><span class="info-label">Línea:</span> <span class="info-val">${esc(lineaDesc)}</span></div>
+    </div>
+  </div>
+
+  <!-- PARÁMETROS OPERATIVOS -->
+  ${paramsAsistenteHtml}
+
+  <!-- TABLA DE PARTIDAS -->
+  <table class="items-table">
+    <thead>
+      <tr>
+        <th style="width: 4%;">#</th>
+        <th style="width: 14%;">Tipo</th>
+        <th style="width: 13%;">Clave</th>
+        <th style="width: 33%;">Concepto / Descripción</th>
+        <th style="width: 10%; text-align: center;">Cant.</th>
+        <th style="width: 12%; text-align: right;">P. Unitario</th>
+        <th style="width: 6%; text-align: center;">Desc.</th>
+        <th style="width: 12%; text-align: right;">Importe</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+
+  <!-- TOTALES -->
+  <div class="totals-container">
+    <table class="totals-table">
+      <tr>
+        <td style="color: #64748b; font-weight: 600;">Subtotal de Lista:</td>
+        <td style="text-align: right; font-weight: 700;">${formatMoney(draft.subtotalLista || draft.subtotal || 0)}</td>
+      </tr>
+      ${(draft.descuentoTotal > 0) ? `
+        <tr>
+          <td style="color: #dc2626; font-weight: 600;">Descuento Comercial:</td>
+          <td style="text-align: right; color: #dc2626; font-weight: 700;">-${formatMoney(draft.descuentoTotal)}</td>
+        </tr>
+      ` : ''}
+      <tr>
+        <td style="color: #1e293b; font-weight: 700; border-top: 1px solid #e2e8f0;">Subtotal Neto:</td>
+        <td style="text-align: right; font-weight: 700; border-top: 1px solid #e2e8f0;">${formatMoney(draft.subtotal || 0)}</td>
+      </tr>
+      <tr>
+        <td style="color: #64748b;">I.V.A. (16%):</td>
+        <td style="text-align: right; font-weight: 600;">${draft.incluirIva !== false ? formatMoney(draft.iva || 0) : '$0.00 (Exento / Sin IVA)'}</td>
+      </tr>
+      <tr class="total-row">
+        <td>TOTAL (MXN):</td>
+        <td style="text-align: right; color: #f59e0b;">${formatMoney(draft.total || 0)}</td>
+      </tr>
+    </table>
+  </div>
+
+  <!-- CONDICIONES COMERCIALES -->
+  <div class="conditions-box">
+    <div><strong>Términos y Condiciones Comerciales:</strong></div>
+    <ul style="margin: 3px 0 0 16px; padding: 0;">
+      <li>Los precios cotizados están expresados en Moneda Nacional (MXN) y son válidos por 15 días naturales a partir de la fecha de expedición.</li>
+      <li>Refacciones cotizadas sujetas a existencia de stock o disponibilidad en planta de fabricante al momento de emitir la Orden de Compra.</li>
+      <li>Los tiempos de ejecución de servicio en campo están sujetos a confirmación de agenda técnica y acceso sin demoras al equipo en sitio.</li>
+      <li>No se incluyen maniobras extraordinarias ni refacciones no especificadas en la presente cotización.</li>
+    </ul>
+  </div>
+
+  <!-- FIRMAS -->
+  <div class="signatures-grid">
+    <div class="sig-box">
+      <div style="font-weight: 700; color: #0f172a;">${esc(modificadoPor)}</div>
+      <div style="font-size: 7pt; color: #64748b;">Eurorep Postventa / Elaboró</div>
+    </div>
+    <div class="sig-box">
+      <div style="font-weight: 700; color: #0f172a;">Aceptación y Conformidad</div>
+      <div style="font-size: 7pt; color: #64748b;">Nombre, Firma y Sello del Cliente</div>
+    </div>
+  </div>
+
+  <!-- ANEXO CLARA (OPCIONAL) -->
+  ${anexoClaraHtml}
+</body>
+</html>`;
+}
+
+async function exportarCotizacionInternaPdf(ticketId, opciones = {}) {
+  const t = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets.find(x => x.id === ticketId) : null;
+  if (!t) return;
+
+  const html = generarHtmlCotizacionPdf(ticketId, opciones);
+  if (!html) {
+    if (typeof mostrarNotificacion === 'function') {
+      mostrarNotificacion('La cotización no tiene partidas para generar el documento PDF.', 'warning');
+    }
+    return;
+  }
+
+  const folioDoc = String(t.folio || t.id).replace(/[^a-zA-Z0-9_\-]/g, '_');
+  const esCompleto = opciones.modo === 'completo';
+  const fileName = `Cotizacion_${folioDoc}${esCompleto ? '_Interna' : ''}.pdf`;
+
+  if (opciones.soloVisualizar) {
+    const printWin = window.open('', '_blank');
+    if (printWin) {
+      printWin.document.open();
+      printWin.document.write(html);
+      printWin.document.close();
+      printWin.onload = function() {
+        printWin.focus();
+        printWin.print();
+      };
+    }
+    return;
+  }
+
+  if (typeof html2pdf !== 'undefined') {
+    const tempContainer = document.createElement('div');
+    tempContainer.style.position = 'fixed';
+    tempContainer.style.left = '-9999px';
+    tempContainer.style.top = '0';
+    tempContainer.style.width = '210mm';
+    tempContainer.innerHTML = html;
+    document.body.appendChild(tempContainer);
+
+    const opt = {
+      margin: [10, 10, 10, 10],
+      filename: fileName,
+      image: { type: 'jpeg', quality: 0.98 },
+      html2canvas: { scale: 2, useCORS: true, letterRendering: true, logging: false },
+      jsPDF: { unit: 'mm', format: 'letter', orientation: 'portrait' }
+    };
+
+    try {
+      if (typeof mostrarNotificacion === 'function') {
+        mostrarNotificacion('Compilando documento PDF...', 'info');
+      }
+      await html2pdf().from(tempContainer).set(opt).save();
+      if (typeof mostrarNotificacion === 'function') {
+        mostrarNotificacion(`✅ PDF ${fileName} descargado exitosamente.`, 'success');
+      }
+    } catch (err) {
+      console.error('[Cotizador PDF] Error con html2pdf:', err);
+      const printWin = window.open('', '_blank');
+      if (printWin) {
+        printWin.document.open();
+        printWin.document.write(html);
+        printWin.document.close();
+        printWin.onload = function() {
+          printWin.focus();
+          printWin.print();
+        };
+      }
+    } finally {
+      if (tempContainer.parentNode) {
+        document.body.removeChild(tempContainer);
+      }
+    }
+  } else {
+    const printWin = window.open('', '_blank');
+    if (printWin) {
+      printWin.document.open();
+      printWin.document.write(html);
+      printWin.document.close();
+      printWin.onload = function() {
+        printWin.focus();
+        printWin.print();
+      };
+    }
+  }
+}
+
+function mostrarModalExportarCotizacionPdf(ticketId) {
+  if (typeof document === 'undefined') return;
+  const t = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets.find(x => x.id === ticketId) : null;
+  if (!t) return;
+
+  const draft = (window._tempCotizaciones && window._tempCotizaciones[ticketId]) || t.cotizacionInterna;
+  if (!draft || !Array.isArray(draft.items) || draft.items.length === 0) {
+    if (typeof mostrarNotificacion === 'function') {
+      mostrarNotificacion('La cotización no tiene conceptos para exportar a PDF. Agrega al menos una partida.', 'warning');
+    }
+    return;
+  }
+
+  const existing = document.getElementById('modal-exportar-cot-pdf-overlay');
+  if (existing) existing.remove();
+
+  const formatMoney = (val) => new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(val || 0);
+  const esc = typeof safeEscapeHTML === 'function' ? safeEscapeHTML : (typeof escapeHTML === 'function' ? escapeHTML : (s => String(s || '')));
+  const folioDoc = t.folio || t.id;
+  const totalCot = formatMoney(draft.total || 0);
+
+  const overlay = document.createElement('div');
+  overlay.id = 'modal-exportar-cot-pdf-overlay';
+  overlay.className = 'modal-overlay';
+  overlay.style.cssText = 'position:fixed; top:0; left:0; width:100vw; height:100vh; background:rgba(0,0,0,0.65); z-index:999999; display:flex; align-items:center; justify-content:center; padding:1rem; backdrop-filter:blur(3px);';
+
+  overlay.innerHTML = `
+    <div style="background:var(--bg-card); border:1px solid var(--border); border-radius:10px; width:100%; max-width:540px; display:flex; flex-direction:column; box-shadow:var(--shadow-xl); overflow:hidden;">
+      <div style="display:flex; justify-content:space-between; align-items:center; background:#0f172a; color:#ffffff; padding:0.9rem 1.25rem;">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <div style="width:28px; height:28px; border-radius:6px; background:#dc2626; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+            <i data-lucide="file-text" style="width:16px;height:16px;color:#ffffff;"></i>
+          </div>
+          <div>
+            <div style="font-weight:700; font-size:0.92rem; line-height:1.2;">Exportar Cotización en PDF</div>
+            <div style="font-size:0.75rem; color:#94a3b8;">Folio: <strong>${esc(folioDoc)}</strong> · Total: <strong style="color:#fbbf24;">${totalCot} MXN</strong></div>
+          </div>
+        </div>
+        <button type="button" onclick="this.closest('.modal-overlay').remove()" style="background:none; border:none; color:#ffffff; cursor:pointer; font-size:1.25rem; line-height:1; opacity:0.8;">&times;</button>
+      </div>
+
+      <div style="padding:1.25rem; display:flex; flex-direction:column; gap:0.9rem; background:var(--bg-card);">
+        <div style="font-size:0.8rem; color:var(--text-secondary); line-height:1.4;">
+          Selecciona el formato de documento PDF que deseas generar:
+        </div>
+
+        <div style="border:1.5px solid var(--border); border-radius:8px; padding:0.95rem; background:var(--bg-hover); display:flex; align-items:center; justify-content:space-between; gap:0.75rem; transition:border-color 0.2s ease; cursor:pointer;" onclick="window.exportarCotizacionInternaPdf('${ticketId}', { modo: 'cliente' }); this.closest('.modal-overlay').remove();">
+          <div style="display:flex; align-items:flex-start; gap:10px;">
+            <div style="width:36px; height:36px; border-radius:8px; background:rgba(37,99,235,0.12); color:#2563eb; display:flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
+              <i data-lucide="file-check" style="width:20px;height:20px;"></i>
+            </div>
+            <div>
+              <div style="font-weight:700; font-size:0.88rem; color:var(--text-primary); margin-bottom:2px;">
+                PDF Comercial para Cliente
+              </div>
+              <div style="font-size:0.76rem; color:var(--text-muted); line-height:1.35;">
+                Formato ejecutivo oficial. Muestra partidas, mano de obra, refacciones y totales con IVA. Oculta costos internos y gastos de tarjeta Clara.
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn-primary" style="padding:0.4rem 0.85rem; font-size:0.78rem; font-weight:700; white-space:nowrap; background:#2563eb; border-color:#2563eb; flex-shrink:0;">
+            Descargar
+          </button>
+        </div>
+
+        <div style="border:1.5px solid rgba(232,130,12,0.35); border-radius:8px; padding:0.95rem; background:rgba(232,130,12,0.04); display:flex; align-items:center; justify-content:space-between; gap:0.75rem; transition:border-color 0.2s ease; cursor:pointer;" onclick="window.exportarCotizacionInternaPdf('${ticketId}', { modo: 'completo' }); this.closest('.modal-overlay').remove();">
+          <div style="display:flex; align-items:flex-start; gap:10px;">
+            <div style="width:36px; height:36px; border-radius:8px; background:rgba(232,130,12,0.15); color:var(--accent); display:flex; align-items:center; justify-content:center; flex-shrink:0; margin-top:2px;">
+              <i data-lucide="shield-check" style="width:20px;height:20px;"></i>
+            </div>
+            <div>
+              <div style="font-weight:700; font-size:0.88rem; color:var(--text-primary); margin-bottom:2px; display:flex; align-items:center; gap:6px;">
+                <span>PDF Completo (Operaciones / Clara)</span>
+                <span style="font-size:0.65rem; background:rgba(232,130,12,0.15); color:var(--accent); padding:1px 5px; border-radius:3px; font-weight:800; text-transform:uppercase;">Interno</span>
+              </div>
+              <div style="font-size:0.76rem; color:var(--text-muted); line-height:1.35;">
+                Incluye tabla comercial más el <strong>Anexo de Viáticos Clara</strong> (combustible, casetas, hospedaje) y análisis de margen para aprobación interna.
+              </div>
+            </div>
+          </div>
+          <button type="button" class="btn-primary" style="padding:0.4rem 0.85rem; font-size:0.78rem; font-weight:700; white-space:nowrap; background:var(--accent); border-color:var(--accent); flex-shrink:0;">
+            Descargar
+          </button>
+        </div>
+
+        <div style="border:1.5px solid var(--border); border-radius:8px; padding:0.85rem; background:var(--bg-hover); display:flex; align-items:center; justify-content:space-between; gap:0.75rem; cursor:pointer;" onclick="window.exportarCotizacionInternaPdf('${ticketId}', { modo: 'cliente', soloVisualizar: true }); this.closest('.modal-overlay').remove();">
+          <div style="display:flex; align-items:center; gap:10px;">
+            <div style="width:32px; height:32px; border-radius:6px; background:rgba(100,116,139,0.12); color:#64748b; display:flex; align-items:center; justify-content:center; flex-shrink:0;">
+              <i data-lucide="printer" style="width:18px;height:18px;"></i>
+            </div>
+            <div>
+              <div style="font-weight:600; font-size:0.84rem; color:var(--text-primary);">Vista Previa / Imprimir Navegador</div>
+              <div style="font-size:0.74rem; color:var(--text-muted);">Abre la ventana de impresión para elegir impresora física o Guardar como PDF.</div>
+            </div>
+          </div>
+          <button type="button" class="btn-secondary" style="padding:0.35rem 0.75rem; font-size:0.76rem; font-weight:600; white-space:nowrap; flex-shrink:0;">
+            Abrir
+          </button>
+        </div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; align-items:center; background:var(--bg-hover); border-top:1px solid var(--border); padding:0.7rem 1.25rem;">
+        <button type="button" class="btn-secondary" onclick="this.closest('.modal-overlay').remove()" style="padding:0.4rem 0.9rem; font-size:0.8rem;">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(overlay);
+  if (window.lucide && window.lucide.createIcons) window.lucide.createIcons({ root: overlay });
+}
+
+if (typeof window !== 'undefined') {
+  window.generarHtmlCotizacionPdf = generarHtmlCotizacionPdf;
+  window.exportarCotizacionInternaPdf = exportarCotizacionInternaPdf;
+  window.mostrarModalExportarCotizacionPdf = mostrarModalExportarCotizacionPdf;
 }
 
 function renderTablaCotizacionTicket(ticketId) {
@@ -5058,6 +5684,9 @@ async function forzarCrearOrdenServicio(id) {
     copiarTablaCotizacionExcel: copiarTablaCotizacionExcel,
     descargarCsvCotizacionExcel: descargarCsvCotizacionExcel,
     mostrarModalVistaExcel: mostrarModalVistaExcel,
+    generarHtmlCotizacionPdf: generarHtmlCotizacionPdf,
+    exportarCotizacionInternaPdf: exportarCotizacionInternaPdf,
+    mostrarModalExportarCotizacionPdf: mostrarModalExportarCotizacionPdf,
     agregarItemCotizacionTicket: agregarItemCotizacionTicket,
     eliminarItemCotizacionTicket: eliminarItemCotizacionTicket,
     actualizarItemCotizacionTicket: actualizarItemCotizacionTicket,
