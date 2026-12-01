@@ -210,39 +210,95 @@ window.esUsuarioSuperadmin = function() {
 };
 
 
+// Resuelve UUIDs y extrae un único nombre humano limpio para campos de autor (Creado por / Modificado por)
+window.sanitizarUsuarioUnico = function(rawStr) {
+  if (!rawStr) return '';
+  const str = String(rawStr).trim();
+  if (!str || str === '—' || str === 'null' || str === 'undefined') return '';
+
+  const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const parts = str.split(',').map(p => p.trim()).filter(Boolean);
+  if (parts.length === 0) return '';
+
+  let usersList = [];
+  let tecsList = [];
+  try {
+    usersList = (typeof usuarios !== 'undefined' && Array.isArray(usuarios))
+      ? usuarios
+      : ((typeof window !== 'undefined' && Array.isArray(window.usuarios))
+        ? window.usuarios
+        : ((typeof safeGetJSON === 'function') ? safeGetJSON('sapi_usuarios', []) : JSON.parse(localStorage.getItem('sapi_usuarios') || '[]')));
+  } catch (e) {}
+  try {
+    tecsList = (typeof tecnicos !== 'undefined' && Array.isArray(tecnicos))
+      ? tecnicos
+      : ((typeof window !== 'undefined' && Array.isArray(window.tecnicos))
+        ? window.tecnicos
+        : ((typeof safeGetJSON === 'function') ? safeGetJSON('sapi_tecnicos', []) : JSON.parse(localStorage.getItem('sapi_tecnicos') || '[]')));
+  } catch (e) {}
+
+  const resolveToken = (tok) => {
+    if (!tok || tok === '—' || tok === 'null') return '';
+    if (uuidRe.test(tok)) {
+      const u = usersList.find(x => x && (x.id === tok || x.user_id === tok));
+      if (u && (u.nombre || u.name)) return String(u.nombre || u.name).trim();
+      const tc = tecsList.find(x => x && (x.id === tok || x.user_id === tok));
+      if (tc && (tc.nombre || tc.name)) return String(tc.nombre || tc.name).trim();
+      return '';
+    }
+    return tok;
+  };
+
+  for (const p of parts) {
+    const resolved = resolveToken(p);
+    if (resolved) return resolved;
+  }
+  return '';
+};
+
 // Obtiene el nombre del usuario que realizó la última modificación del ticket con fallbacks inteligentes
 window.getTicketModificadoPor = function(t) {
   if (!t || typeof t !== 'object') return '—';
-  if (t.modificadoPor && String(t.modificadoPor).trim()) return String(t.modificadoPor).trim();
-  if (t.modificado_por && String(t.modificado_por).trim()) return String(t.modificado_por).trim();
-  if (t.ultimoModificadoPor && String(t.ultimoModificadoPor).trim()) return String(t.ultimoModificadoPor).trim();
+  const clean = (v) => (typeof window.sanitizarUsuarioUnico === 'function' ? window.sanitizarUsuarioUnico(v) : String(v || '').trim());
+
+  const m1 = clean(t.modificadoPor);
+  if (m1) return m1;
+  const m2 = clean(t.modificado_por);
+  if (m2) return m2;
+  const m3 = clean(t.ultimoModificadoPor);
+  if (m3) return m3;
   
   // Si tiene comentarios internos recientes, tomar el autor del último comentario
   if (Array.isArray(t.comentariosInternos) && t.comentariosInternos.length > 0) {
     const last = t.comentariosInternos[t.comentariosInternos.length - 1];
-    if (last && (last.usuario || last.autor)) return (last.usuario || last.autor);
+    if (last && (last.usuario || last.autor)) {
+      const cLast = clean(last.usuario || last.autor);
+      if (cLast) return cLast;
+    }
   }
   
   // Si tiene comentarios de clientes recientes, tomar el autor del último comentario
   if (Array.isArray(t.comentariosClientes) && t.comentariosClientes.length > 0) {
     const last = t.comentariosClientes[t.comentariosClientes.length - 1];
-    if (last && (last.usuario || last.autor || last.cliente)) return (last.usuario || last.autor || last.cliente);
+    if (last && (last.usuario || last.autor || last.cliente)) {
+      const cLast = clean(last.usuario || last.autor || last.cliente);
+      if (cLast) return cLast;
+    }
   }
   
-  return t.creadoPor || t.solicitante || t.usuario || '—';
+  return clean(t.creadoPor || t.creado_por) || clean(t.solicitante) || clean(t.usuario) || '—';
 };
 
 // Resuelve el creador original de un ticket con máxima fidelidad y fallbacks relacionales
 window.resolverCreadorTicket = function(t) {
   if (!t || typeof t !== 'object') return '';
+  const clean = (v) => (typeof window.sanitizarUsuarioUnico === 'function' ? window.sanitizarUsuarioUnico(v) : String(v || '').trim());
 
-  // 1. Directo de creadoPor o creado_por
-  if (t.creadoPor && String(t.creadoPor).trim() !== '' && t.creadoPor !== '—' && t.creadoPor !== 'null') {
-    return String(t.creadoPor).trim();
-  }
-  if (t.creado_por && String(t.creado_por).trim() !== '' && t.creado_por !== '—' && t.creado_por !== 'null') {
-    return String(t.creado_por).trim();
-  }
+  // 1. Directo de creadoPor o creado_por (sanitizado: sin UUIDs ni listas de múltiples técnicos)
+  const dir1 = clean(t.creadoPor);
+  if (dir1) return dir1;
+  const dir2 = clean(t.creado_por);
+  if (dir2) return dir2;
 
   // 2. Si proviene o está asociado a una Orden de Servicio
   try {
@@ -261,12 +317,10 @@ window.resolverCreadorTicket = function(t) {
       });
 
       if (matchOrden) {
-        if (matchOrden.creadoPor && String(matchOrden.creadoPor).trim() && matchOrden.creadoPor !== '—') {
-          return String(matchOrden.creadoPor).trim();
-        }
-        if (matchOrden.tecnico && String(matchOrden.tecnico).trim() && matchOrden.tecnico !== '—') {
-          return String(matchOrden.tecnico).trim();
-        }
+        const ordCreador = clean(matchOrden.creadoPor || matchOrden.creado_por);
+        if (ordCreador) return ordCreador;
+        const ordTecnico = clean(matchOrden.tecnico);
+        if (ordTecnico) return ordTecnico;
       }
     }
   } catch (e) {}
@@ -277,8 +331,8 @@ window.resolverCreadorTicket = function(t) {
     if (Array.isArray(coms) && coms.length > 0) {
       const first = coms[0];
       if (first && (first.usuario || first.autor)) {
-        const autorCom = String(first.usuario || first.autor).trim();
-        if (autorCom && autorCom !== 'Sistema' && autorCom !== '—') {
+        const autorCom = clean(first.usuario || first.autor);
+        if (autorCom && autorCom !== 'Sistema' && autorCom !== 'Usuario') {
           return autorCom;
         }
       }
@@ -299,11 +353,12 @@ window.resolverCreadorTicket = function(t) {
   } catch (e) {}
 
   // 5. Fallback a modificadoPor si no tiene modificaciones posteriores
-  if (t.modificadoPor && String(t.modificadoPor).trim() && t.modificadoPor !== '—' && t.modificadoPor !== 'Usuario') {
+  const modClean = clean(t.modificadoPor || t.modificado_por);
+  if (modClean && modClean !== 'Usuario') {
     const fc = t.fechaCreacion || t.fecha_creacion || t.fecha;
     const fm = t.fechaModificacion || t.fecha_modificacion;
     if (!fm || fc === fm) {
-      return String(t.modificadoPor).trim();
+      return modClean;
     }
   }
 
@@ -1042,5 +1097,196 @@ function sincronizarAsteriscosCamposObligatorios(container) {
   });
 }
 if (typeof window !== 'undefined') window.sincronizarAsteriscosCamposObligatorios = sincronizarAsteriscosCamposObligatorios;
+
+function matchMaquinaHelper(m, name) {
+  if (!m || !name) return false;
+  var cleanName = String(name).trim();
+  if (!cleanName) return false;
+
+  var cleanId = String(m.idInterno || m.id || '').trim();
+  var isUUID = cleanId.length > 30 && cleanId.indexOf('-') !== -1;
+  var normCleanId = (!isUUID && cleanId) ? cleanId.toUpperCase() : '';
+
+  // 1. Prioridad absoluta: Si name tiene un ID entre corchetes ej: "[FI26032] ...", es la clave definitiva
+  var bracketMatch = cleanName.match(/\[([A-Za-z0-9_-]+)\]/);
+  if (bracketMatch) {
+    var bracketId = bracketMatch[1].toUpperCase().trim();
+    if (normCleanId) {
+      return normCleanId === bracketId;
+    }
+  }
+
+  // 2. Si name coincide exactamente con el ID interno
+  if (normCleanId && cleanName.toUpperCase() === normCleanId) {
+    return true;
+  }
+
+  // 3. Comparación completa de nombre formateado
+  var MARCAS_RENDER = {
+    'ETP':'ESSER TWIN PIPES','BCR':'BCR','PTZ':'PUTZMEISTER','SCH':'SCHWING','CIF':'CIFA',
+    'MTM':'MTM','MCN':'MCNELIUS','LON':'LONDON','CAS':'CASAGRANDE','OTM':'OTRAS MARCAS',
+    'CNF':'CONFORMS','TFB':'TEUFELBERGER','RBC':'REBEL CRUSHER','RBM':'RUBBLE MASTER',
+    'FIO':'FIORI','EVE':'EVERDIGM','POR':'PORTAFILL','SIM':'SIMEM','TUR':'TURBOSOL',
+    'MBC':'MB CUCHARAS','DOR':'DORNER','KNK':'KINGKONG','HYU':'HYUNDAI EVERDIGM',
+    'HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'
+  };
+  var idDisplay = normCleanId ? '[' + normCleanId + '] ' : '';
+  var mFullName = MARCAS_RENDER[(m.marca || '').toUpperCase()] || m.marca || '';
+  var mName = (idDisplay + mFullName + ' ' + (m.modelo || '') + ' (SN: ' + (m.serie || '') + ')').trim();
+
+  var normA = cleanName.toUpperCase().replace(/\s+/g, ' ');
+  var normB = mName.toUpperCase().replace(/\s+/g, ' ');
+  if (normA === normB) return true;
+
+  // 4. Comparación por número de serie exacto dentro de (SN: ...)
+  var mSerieNorm = String(m.serie || '').toUpperCase().trim();
+  var isGenericSerie = !mSerieNorm || ['SN', 'S/N', 'SIN NUMERO', 'SIN NÚMERO', 'N/A', 'NA', 'PENDIENTE', '—', '-', '0'].indexOf(mSerieNorm) !== -1;
+
+  var snMatch = cleanName.match(/\(SN:\s*([^)]+)\)/i);
+  if (snMatch && !isGenericSerie) {
+    var extractedSn = snMatch[1].toUpperCase().trim();
+    if (extractedSn && extractedSn === mSerieNorm) {
+      var mModeloNorm = String(m.modelo || '').toUpperCase().trim();
+      if (!mModeloNorm || normA.indexOf(mModeloNorm) !== -1) {
+        return true;
+      }
+    }
+  }
+
+  // 5. Si name coincide exactamente con la serie real (no genérica)
+  if (!isGenericSerie && cleanName.toUpperCase() === mSerieNorm) {
+    return true;
+  }
+
+  // 6. Comparación sin corchetes de marca + modelo + serie
+  var simpleName = (mFullName + ' ' + (m.modelo || '') + ' (SN: ' + (m.serie || '') + ')').toUpperCase().replace(/\s+/g, ' ').trim();
+  if (simpleName && normA === simpleName) return true;
+
+  return false;
+}
+if (typeof window !== 'undefined') window.matchMaquinaHelper = matchMaquinaHelper;
+
+function resolverMaquinariaCompleta(equipoStr, clienteNombre) {
+  if (!equipoStr || typeof equipoStr !== 'string' || !equipoStr.trim() || equipoStr === 'Otra / No registrada' || equipoStr === 'General / No especificada') {
+    return { modeloStr: '', serieStr: '', marcaStr: '', ecoStr: '', maquinariaId: null };
+  }
+
+  var rawMaqs = (typeof maquinariaDb !== 'undefined' && Array.isArray(maquinariaDb)) ? maquinariaDb : ((typeof window !== 'undefined' && Array.isArray(window.maquinariaDb)) ? window.maquinariaDb : []);
+  var rawClis = (typeof clientesDb !== 'undefined' && Array.isArray(clientesDb)) ? clientesDb : ((typeof window !== 'undefined' && Array.isArray(window.clientesDb)) ? window.clientesDb : []);
+
+  var eqNames = equipoStr.split(',').map(function(s) { return s.trim(); }).filter(Boolean);
+  var modelosArr = [];
+  var seriesArr = [];
+  var marcasArr = [];
+  var ecosArr = [];
+  var primerMaqId = null;
+
+  eqNames.forEach(function(eqName) {
+    var maq = null;
+    var bracketMatch = eqName.match(/\[([A-Za-z0-9_-]+)\]/);
+    var bracketId = bracketMatch ? bracketMatch[1].toUpperCase().trim() : '';
+
+    // A) Búsqueda por ID entre corchetes si existe
+    if (bracketId) {
+      if (clienteNombre) {
+        var clientObj = rawClis.find(function(c) { return c && c.nombre && c.nombre.toLowerCase().trim() === String(clienteNombre).toLowerCase().trim(); });
+        if (clientObj && Array.isArray(clientObj.maquinas)) {
+          maq = clientObj.maquinas.find(function(m) { return String(m.idInterno || m.id || '').toUpperCase().trim() === bracketId; });
+        }
+      }
+      if (!maq) {
+        rawClis.forEach(function(c) {
+          if (!maq && c && Array.isArray(c.maquinas)) {
+            var found = c.maquinas.find(function(m) { return String(m.idInterno || m.id || '').toUpperCase().trim() === bracketId; });
+            if (found) maq = found;
+          }
+        });
+      }
+      if (!maq && Array.isArray(rawMaqs)) {
+        maq = rawMaqs.find(function(m) { return String(m.idInterno || m.id || '').toUpperCase().trim() === bracketId; });
+      }
+    }
+
+    // B) Búsqueda por matchMaquinaHelper
+    if (!maq) {
+      if (clienteNombre) {
+        var cObj = rawClis.find(function(c) { return c && c.nombre && c.nombre.toLowerCase().trim() === String(clienteNombre).toLowerCase().trim(); });
+        if (cObj && Array.isArray(cObj.maquinas)) {
+          maq = cObj.maquinas.find(function(m) { return matchMaquinaHelper(m, eqName); });
+        }
+      }
+    }
+    if (!maq) {
+      rawClis.forEach(function(c) {
+        if (!maq && c && Array.isArray(c.maquinas)) {
+          var found = c.maquinas.find(function(m) { return matchMaquinaHelper(m, eqName); });
+          if (found) maq = found;
+        }
+      });
+    }
+    if (!maq && Array.isArray(rawMaqs)) {
+      maq = rawMaqs.find(function(m) { return matchMaquinaHelper(m, eqName); });
+    }
+
+    if (maq) {
+      if (maq.modelo) modelosArr.push(maq.modelo);
+      if (maq.serie) seriesArr.push(maq.serie);
+      if (maq.marca) marcasArr.push(maq.marca);
+      if (maq.no_economico || maq.numeroEconomico) ecosArr.push(maq.no_economico || maq.numeroEconomico);
+      if (!primerMaqId) primerMaqId = maq.id || maq.idInterno || bracketId || null;
+    } else {
+      // C) Descomposición sintáctica de reserva si no se encuentra en la base de datos
+      var s = '';
+      var left = eqName;
+      if (eqName.indexOf('(SN: ') !== -1) {
+        var parts = eqName.split('(SN: ');
+        s = parts[1].replace(')', '').trim();
+        left = parts[0].trim();
+      }
+      if (left.startsWith('[') && left.indexOf(']') !== -1) {
+        var bId = left.substring(1, left.indexOf(']')).trim();
+        if (!primerMaqId && bId) primerMaqId = bId;
+        left = left.substring(left.indexOf(']') + 1).trim();
+      }
+
+      var deducedBrand = '';
+      var upperLeft = left.toUpperCase();
+      var upperId = (bracketId || primerMaqId || '').toUpperCase();
+      if (upperLeft.indexOf('FIORI') !== -1 || upperId.startsWith('FI')) deducedBrand = 'FIORI';
+      else if (upperLeft.indexOf('RUBBLE MASTER') !== -1 || upperId.startsWith('RU')) deducedBrand = 'RUBBLE MASTER';
+      else if (upperLeft.indexOf('PUTZMEISTER') !== -1 || upperId.startsWith('PT')) deducedBrand = 'PUTZMEISTER';
+      else if (upperLeft.indexOf('SCHWING') !== -1 || upperId.startsWith('SC')) deducedBrand = 'SCHWING';
+      else if (upperLeft.indexOf('CASAGRANDE') !== -1 || upperId.startsWith('CA')) deducedBrand = 'CASAGRANDE';
+      else if (upperLeft.indexOf('EVERDIGM') !== -1 || upperId.startsWith('EV')) deducedBrand = 'EVERDIGM';
+      else if (upperLeft.indexOf('CIFA') !== -1 || upperId.startsWith('CI')) deducedBrand = 'CIFA';
+
+      var cleanModel = left;
+      if (deducedBrand) {
+        var reg = new RegExp('^' + deducedBrand + '\\s*', 'i');
+        cleanModel = cleanModel.replace(reg, '').trim();
+      }
+
+      if (cleanModel) modelosArr.push(cleanModel);
+      if (s) seriesArr.push(s);
+      if (deducedBrand) marcasArr.push(deducedBrand);
+    }
+  });
+
+  return {
+    modeloStr: Array.from(new Set(modelosArr)).join(', '),
+    serieStr: Array.from(new Set(seriesArr)).join(', '),
+    marcaStr: Array.from(new Set(marcasArr)).join(', '),
+    ecoStr: Array.from(new Set(ecosArr)).join(', '),
+    maquinariaId: primerMaqId
+  };
+}
+if (typeof window !== 'undefined') {
+  window.resolverMaquinariaCompleta = resolverMaquinariaCompleta;
+  window.matchMaquinaHelper = matchMaquinaHelper;
+}
+if (typeof globalThis !== 'undefined') {
+  globalThis.resolverMaquinariaCompleta = resolverMaquinariaCompleta;
+  globalThis.matchMaquinaHelper = matchMaquinaHelper;
+}
 
 

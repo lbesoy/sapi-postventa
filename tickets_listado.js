@@ -2031,6 +2031,16 @@ function renderTickets(ctx) {
 
       const assocOrder = (typeof obtenerOrdenAsociadaTicket === 'function' ? obtenerOrdenAsociadaTicket(t) : (typeof window !== 'undefined' && typeof window.obtenerOrdenAsociadaTicket === 'function' ? window.obtenerOrdenAsociadaTicket(t) : null));
       const parentTicket = !assocOrder ? (typeof obtenerTicketPadre === 'function' ? obtenerTicketPadre(t) : (typeof window !== 'undefined' && typeof window.obtenerTicketPadre === 'function' ? window.obtenerTicketPadre(t) : null)) : null;
+      const esServicioEnCampo = (typeof window !== 'undefined' && typeof window.esTicketDeServicioEnCampo === 'function')
+        ? window.esTicketDeServicioEnCampo(t)
+        : (typeof esTicketDeServicioEnCampo === 'function' ? esTicketDeServicioEnCampo(t) : false);
+      const catLowerTkt = String(t.categoria || '').toLowerCase();
+      const esRefaccionTicket = esServicioEnCampo ? false : (
+        catLowerTkt.includes('refacci') ||
+        catLowerTkt.includes('garant') ||
+        String(t.folio || '').endsWith('-A') ||
+        (Array.isArray(t.piezas) && t.piezas.length > 0)
+      );
 
       return `
       <tr style="cursor:pointer; transition: background 0.2s;" onclick="if(!event.target.closest('.action-btn, .os-link-btn, .parent-tkt-btn')){ verDetalleTicket('${t.id}'); }" onmouseover="this.style.background='var(--bg-hover)'" onmouseout="this.style.background=''">
@@ -2038,7 +2048,7 @@ function renderTickets(ctx) {
           <div style="display:flex;gap:0.25rem; align-items:center;">
             <button class="action-btn" onclick="verDetalleTicket('${t.id}')" title="Ver Ticket"><i data-lucide="eye"></i></button>
             ${canEdit ? `<button class="action-btn" onclick="editarTicket('${t.id}')" title="Editar Ticket"><i data-lucide="pencil"></i></button>` : ''}
-            ${assocOrder ? `<button class="action-btn os-link-btn" onclick="event.stopPropagation(); window.verOrdenDesdeTicket('${assocOrder.id}')" title="Ver Orden de Servicio ${assocOrder.folio || ''}" style="color: #2563eb; background: rgba(37,99,235,0.08); border-color: rgba(37,99,235,0.25);"><i data-lucide="file-text"></i></button>` : (parentTicket ? `<button class="action-btn parent-tkt-btn" onclick="event.stopPropagation(); verDetalleTicket('${parentTicket.id}')" title="Ver Ticket Origen ${parentTicket.folio || ''}" style="color: #ea580c; background: rgba(234,88,12,0.08); border-color: rgba(234,88,12,0.25);"><i data-lucide="ticket"></i></button>` : (isSuperadmin ? `<button class="action-btn" onclick="event.stopPropagation(); window.forzarCrearOrdenServicio('${t.id}')" title="Forzar Orden de Servicio (Superadmin)" style="color: #2563eb; background: rgba(37,99,235,0.08); border-color: rgba(37,99,235,0.25);"><i data-lucide="file-plus"></i></button>` : ''))}
+            ${assocOrder ? `<button class="action-btn os-link-btn" onclick="event.stopPropagation(); window.verOrdenDesdeTicket('${assocOrder.id}')" title="Ver Orden de Servicio ${assocOrder.folio || ''}" style="color: #2563eb; background: rgba(37,99,235,0.08); border-color: rgba(37,99,235,0.25);"><i data-lucide="file-text"></i></button>` : (parentTicket ? `<button class="action-btn parent-tkt-btn" onclick="event.stopPropagation(); verDetalleTicket('${parentTicket.id}')" title="Ver Ticket Origen ${parentTicket.folio || ''}" style="color: #ea580c; background: rgba(234,88,12,0.08); border-color: rgba(234,88,12,0.25);"><i data-lucide="ticket"></i></button>` : (isSuperadmin && esServicioEnCampo && !esRefaccionTicket ? `<button class="action-btn" onclick="event.stopPropagation(); window.forzarCrearOrdenServicio('${t.id}')" title="Forzar Orden de Servicio (Superadmin)" style="color: #2563eb; background: rgba(37,99,235,0.08); border-color: rgba(37,99,235,0.25);"><i data-lucide="file-plus"></i></button>` : ''))}
           </div>
         </td>
         <td data-label="Folio" style="white-space: nowrap;">

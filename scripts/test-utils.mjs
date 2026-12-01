@@ -24,7 +24,9 @@ import {
   obtenerInfoRolUsuario,
   esSupervisorOAdmin,
   esTecnicoCampo,
-  mergeEvidencias
+  mergeEvidencias,
+  matchMaquinaHelper,
+  resolverMaquinariaCompleta
 } from '../src/utils.js';
 
 console.log('🧪 Ejecutando pruebas unitarias para src/utils.js...');
@@ -183,6 +185,9 @@ assert.equal(typeof resolverCreadorTicket, 'function', 'resolverCreadorTicket de
 assert.equal(resolverCreadorTicket({ creadoPor: 'Pablo Besoy' }), 'Pablo Besoy', 'resolverCreadorTicket debe respetar creadoPor');
 assert.equal(resolverCreadorTicket({ creado_por: 'Pablo Besoy' }), 'Pablo Besoy', 'resolverCreadorTicket debe leer creado_por');
 assert.equal(resolverCreadorTicket({ comentariosInternos: [{ usuario: 'Adrian Franco', texto: 'Ticket creado' }] }), 'Adrian Franco', 'resolverCreadorTicket debe leer primer comentario');
+assert.equal(resolverCreadorTicket({ creadoPor: 'Jesús Garduño gomez, Ignacio Silvestre alba, 64757f3e-a1a2-4335-a82c-5c799b33b6b4' }), 'Jesús Garduño gomez', 'resolverCreadorTicket debe sanitizar listas múltiples y UUIDs a un solo usuario');
+assert.equal(getTicketModificadoPor({ modificadoPor: 'Jesús Garduño gomez, 30ca850f-5c3a-4886-bfb0-d49da8ffa284' }), 'Jesús Garduño gomez', 'getTicketModificadoPor debe sanitizar listas y UUIDs a un solo usuario');
+assert.equal(resolverCreadorTicket({ creadoPor: '64757f3e-a1a2-4335-a82c-5c799b33b6b4' }), '', 'resolverCreadorTicket jamás debe mostrar un UUID crudo sin resolver');
 assert.equal(resolverCreadorTicket(null), '', 'resolverCreadorTicket con null retorna cadena vacía');
 console.log('  ✅ resolverCreadorTicket: OK');
 
@@ -229,6 +234,46 @@ globalThis.currentSession = savedOrigSess;
 globalThis.usuarios = savedOrigUsers;
 console.log('  ✅ esUsuarioSuperadmin (Restricción exclusiva a Superadmins): OK');
 
+// 7.5. matchMaquinaHelper y resolverMaquinariaCompleta (Evitar falsos positivos por 'SN' y priorizar [ID])
+assert.equal(typeof matchMaquinaHelper, 'function', 'matchMaquinaHelper debe ser función');
+assert.equal(typeof resolverMaquinariaCompleta, 'function', 'resolverMaquinariaCompleta debe ser función');
+
+// Test A: Máquina Rubble Master con serie 'SN' NO debe coincidir con string de Fiori con (SN: 1772)
+const maqRubbleSN = {
+  id: 'RU26100',
+  idInterno: 'RU26100',
+  marca: 'RUBBLE MASTER',
+  modelo: 'RM70GO!',
+  serie: 'SN'
+};
+const maqFiori = {
+  id: 'FI26032',
+  idInterno: 'FI26032',
+  marca: 'FIORI',
+  modelo: 'DB460',
+  serie: '1772'
+};
+const tktEquipoString = '[FI26032] Fiori DB460 (SN: 1772)';
+
+assert.equal(
+  matchMaquinaHelper(maqRubbleSN, tktEquipoString),
+  false,
+  'Máquina con serie SN no debe coincidir por substring con otra máquina que tenga (SN: 1772)'
+);
+assert.equal(
+  matchMaquinaHelper(maqFiori, tktEquipoString),
+  true,
+  'Máquina Fiori debe coincidir con su string exacto con [FI26032]'
+);
+
+// Test B: resolverMaquinariaCompleta extrae ID, Marca, Modelo y Serie correctamente
+const resCompleta = resolverMaquinariaCompleta(tktEquipoString, 'EuroRent');
+assert.equal(resCompleta.maquinariaId, 'FI26032', 'Debe extraer el bracket ID FI26032');
+assert.equal(resCompleta.modeloStr, 'DB460', 'Debe extraer el modelo DB460');
+assert.equal(resCompleta.serieStr, '1772', 'Debe extraer la serie 1772');
+assert.equal(resCompleta.marcaStr, 'FIORI', 'Debe extraer la marca FIORI');
+
+console.log('  ✅ matchMaquinaHelper y resolverMaquinariaCompleta (Blindaje de IDs y exclusión de series genéricas): OK');
 
 // 8. supabaseClient
 const { supabaseClient, SUPABASE_URL } = await import('../src/supabaseClient.js');
@@ -683,6 +728,16 @@ try {
   assert.equal(enviosDeSergio.length, 0, 'Sergio Soria no debe tener envíos asignados');
   const enviosDeJesus = itemsPendientes.filter(i => i.tipo === 'envio' && i.responsablesList.includes('Jesús Garduño'));
   assert.equal(enviosDeJesus.length, 0, 'Jesús Garduño no debe tener envíos asignados');
+
+  // 4. Reasignar envío desde tarjeta (juntaReasignarTecnico)
+  await juntaReasignarTecnico('envio', 'env-1002', 'Victor Edmundo Santelis Flores');
+  const itemsActualizados = obtenerTodosLosPendientes();
+  const envio2Reasignado = itemsActualizados.find(i => i.id === 'env-1002');
+  assert.equal(envio2Reasignado.responsable, 'Victor Edmundo Santelis Flores', 'El envío 2 debe haberse reasignado a Victor Santelis');
+
+  // 5. Verificar que las opciones del dropdown de reasignar NO contengan "Almacén y Compras"
+  const htmlCardEnvio = generarHtmlTarjetaJunta(envio2Reasignado, ['Victor Edmundo Santelis Flores', 'Adrian Franco']);
+  assert.ok(!htmlCardEnvio.includes('>Almacén y Compras</option>') && !htmlCardEnvio.includes('>almacen y compras</option>'), 'El selector de reasignación no debe incluir Almacén y Compras como opción');
 } finally {
   globalThis.tickets = backupTktsJunta;
   if (backupEnviosJunta) {
@@ -733,10 +788,12 @@ if (origGlobalTickets) global.window.tickets = origGlobalTickets;
 console.log('  ✅ Depurador de Tickets (analizarInformacionTicket, sanitizarAsignacionesTickets, detectarYDepurarTicketsDuplicados y exports): OK');
 
 // 21. Módulo de Envíos y Guías de Paquetería
-const { obtenerUrlRastreoPaqueteria, asegurarGuiaEnvioParaTicket, obtenerTodosLosEnvios, renderEnvios, exportarEnviosAExcel, updateEnviosBadge } = await import('../src/modules/envios.js');
+const { obtenerUrlRastreoPaqueteria, asegurarGuiaEnvioParaTicket, obtenerTodosLosEnvios, obtenerEnviosVinculadosATicket, visualizarPdfGuia, renderEnvios, exportarEnviosAExcel, updateEnviosBadge } = await import('../src/modules/envios.js');
 assert.equal(typeof obtenerUrlRastreoPaqueteria, 'function', 'obtenerUrlRastreoPaqueteria debe ser una función');
 assert.equal(typeof asegurarGuiaEnvioParaTicket, 'function', 'asegurarGuiaEnvioParaTicket debe ser una función');
 assert.equal(typeof obtenerTodosLosEnvios, 'function', 'obtenerTodosLosEnvios debe ser una función');
+assert.equal(typeof obtenerEnviosVinculadosATicket, 'function', 'obtenerEnviosVinculadosATicket debe ser una función');
+assert.equal(typeof visualizarPdfGuia, 'function', 'visualizarPdfGuia debe ser una función');
 assert.equal(typeof renderEnvios, 'function', 'renderEnvios debe ser una función');
 assert.equal(typeof exportarEnviosAExcel, 'function', 'exportarEnviosAExcel debe ser una función');
 assert.equal(typeof updateEnviosBadge, 'function', 'updateEnviosBadge debe ser una función');
@@ -852,7 +909,57 @@ const ticketCotizacionSinPiezas = {
 };
 assert.equal(ticketTienePedidoOEnvioValido(ticketCotizacionSinPiezas), false, 'Ticket sin piezas ni guía no debe generar envío');
 
-console.log('  ✅ Envíos y Guías de Paquetería (obtenerUrlRastreoPaqueteria multicarrier, updateEnviosBadge, discriminación cotización vs pedido, fallback piezas y exclusión servicios): OK');
+// Test G: Vinculación de guías de envío con tickets (obtenerEnviosVinculadosATicket)
+const ticketConEnvios = {
+  id: 't-env-100',
+  folio: 'TKT-26461',
+  asunto: 'Sensor de presión Putzmeister',
+  categoria: 'Refacción',
+  cliente: 'CEMEX',
+  sitio: 'Planta Monterrey',
+  pedidoSAP: '147854',
+  refaccionesSeleccionadas: [{ clave: 'SEN-01', descripcion: 'Sensor de presión', cantidad: 1 }],
+  envios: [{
+    id: 'env-100-a',
+    paqueteria: 'DHL',
+    guiaPedido: 'DHL-998877',
+    fechaEnvio: '2026-11-15',
+    estatus: 'En Tránsito',
+    parts: [{ clave: 'SEN-01', descripcion: 'Sensor de presión', cantidad: 1 }]
+  }]
+};
+global.window.tickets = [ticketConEnvios];
+const envsVinculados = obtenerEnviosVinculadosATicket(ticketConEnvios);
+assert.ok(Array.isArray(envsVinculados), 'envsVinculados debe ser un array');
+assert.equal(envsVinculados.length, 1, 'Debe encontrar el envío vinculado al ticket');
+assert.equal(envsVinculados[0].guiaPedido, 'DHL-998877', 'La guía vinculada debe coincidir');
+assert.equal(envsVinculados[0].paqueteria, 'DHL', 'La paquetería debe coincidir');
+
+// Test H: Subticket -A debe vincularse con envío del ticket base
+const ticketSubA = {
+  id: 't-env-sub-a',
+  folio: 'TKT-26461-A',
+  categoria: 'Refacción',
+  refaccionesSeleccionadas: [{ clave: 'SEN-01', descripcion: 'Sensor de presión', cantidad: 1 }]
+};
+const envsSubA = obtenerEnviosVinculadosATicket(ticketSubA);
+assert.equal(envsSubA.length, 1, 'Subticket -A debe resolver la guía asociada al folio base TKT-26461');
+
+// Test I: Fallback a ticket con guiaPedido legacy
+const ticketLegacyGuia = {
+  id: 't-legacy-1',
+  folio: 'TKT-9911',
+  categoria: 'Refacción',
+  paqueteria: 'Estafeta',
+  guiaPedido: 'EST-554433',
+  refaccionesSeleccionadas: [{ clave: 'FIL-01', descripcion: 'Filtro de aire', cantidad: 2 }]
+};
+const envsLegacy = obtenerEnviosVinculadosATicket(ticketLegacyGuia);
+assert.equal(envsLegacy.length, 1, 'Debe sintetizar envío para ticket con guiaPedido legacy');
+assert.equal(envsLegacy[0].guiaPedido, 'EST-554433');
+assert.equal(envsLegacy[0].paqueteria, 'Estafeta');
+
+console.log('  ✅ Envíos y Guías de Paquetería (obtenerUrlRastreoPaqueteria multicarrier, updateEnviosBadge, discriminación cotización vs pedido, fallback piezas, vinculación de guías en tickets y exclusión servicios): OK');
 
 // 22. Módulo de Asignación Semanal y Programación de Técnicos
 const {
@@ -2470,7 +2577,56 @@ assert.doesNotThrow(() => {
   toggleCotizadorInterno('TK-1');
 }, 'Las funciones de tickets_detalle no deben arrojar error en ausencia de DOM');
 
-console.log('  ✅ Detalle, Comentarios y Adjuntos de Tickets: OK');
+// Test G: Visualización de Guía de Envío en Detalle del Ticket
+const mockTicketBody = { innerHTML: '' };
+const mockTicketTitle = { textContent: '' };
+const mockOverlay = { classList: { add: () => {}, remove: () => {}, contains: () => false }, style: {} };
+const origDoc = global.document;
+global.document = {
+  getElementById: (id) => {
+    if (id === 'ticket-detalle-body') return mockTicketBody;
+    if (id === 'ticket-detalle-title') return mockTicketTitle;
+    if (id === 'modal-ticket-detalle-overlay') return mockOverlay;
+    return null;
+  },
+  querySelector: () => null,
+  querySelectorAll: () => [],
+  body: { style: {} }
+};
+global.window.obtenerOrdenAsociadaTicket = () => null;
+global.window.resolverClienteTicket = (t) => t.cliente || '';
+global.currentSession = { viewMode: 'admin', realRol: 'admin' };
+global.tickets = [ticketConEnvios];
+
+verDetalleTicket('t-env-100');
+assert.ok(mockTicketBody.innerHTML.includes('Guía de Envío / Paquetería Vinculada'), 'El modal del ticket debe incluir el banner de Guía de Envío Vinculada');
+assert.ok(mockTicketBody.innerHTML.includes('DHL-998877'), 'Debe mostrar el número de guía en el banner');
+assert.ok(mockTicketBody.innerHTML.includes('window.abrirDetalleEnvio'), 'Debe contener botón para abrirDetalleEnvio');
+assert.ok(mockTicketBody.innerHTML.includes('Guías de Envío y Despacho'), 'Debe incluir la sección dedicada de Guías de Envío y Despacho');
+assert.ok(mockTicketBody.innerHTML.includes('Ver Guía de Envío'), 'Debe incluir el botón Ver Guía de Envío en las acciones inferiores');
+
+// Test H: No mostrar banner ni botón de "Orden de Servicio" para tickets de tipo Refacción
+assert.ok(!mockTicketBody.innerHTML.includes('Sin Orden de Servicio'), 'No debe mostrar el banner "Sin Orden de Servicio" en tickets de refacción');
+assert.ok(!mockTicketBody.innerHTML.includes("forzarCrearOrdenServicio('t-env-100')"), 'No debe mostrar botones para generar orden de servicio en tickets de refacción');
+
+// Para un ticket de servicio en campo sin orden, sí debe mostrarlo
+const ticketServicioCampo = {
+  id: 't-serv-200',
+  folio: 'TKT-26462',
+  asunto: 'Mantenimiento preventivo bomba',
+  categoria: 'Servicio Técnico',
+  tipo: 'Preventivo',
+  cliente: 'CEMEX',
+  sitio: 'Planta Monterrey'
+};
+global.tickets = [ticketConEnvios, ticketServicioCampo];
+verDetalleTicket('t-serv-200');
+assert.ok(mockTicketBody.innerHTML.includes('Sin Orden de Servicio'), 'Debe mostrar el banner "Sin Orden de Servicio" en tickets de Servicio Técnico sin orden');
+assert.ok(mockTicketBody.innerHTML.includes("forzarCrearOrdenServicio('t-serv-200')"), 'Debe mostrar el botón para generar orden de servicio en tickets de Servicio Técnico');
+
+global.document = origDoc;
+
+console.log('  ✅ Detalle, Comentarios, Adjuntos y Visualización de Guías de Envío en Tickets: OK');
 
 console.log('Test 40: Detalle, Evidencias Fotográficas y Canvas de Firmas de Órdenes');
 const {
@@ -2786,6 +2942,38 @@ assert.equal(deduplicatedOrds.length, 2, 'safeGetFilteredOrders debe eliminar ó
 assert.equal(deduplicatedOrds.map(o => o.folio).join(','), 'OS-1001,OS-1002', 'Folios de órdenes deben ser únicos');
 if (oldGetFilteredOrders) global.getFilteredOrders = oldGetFilteredOrders;
 else delete global.getFilteredOrders;
+
+// Test E: Filtro Completado debe incluir estados Completado, Cerrada y Cerrado (paridad con KPI Completadas)
+const prevDocOrd = globalThis.document;
+const prevGetFilteredOrdE = globalThis.getFilteredOrders;
+const prevSessionOrdE = globalThis.window.currentSession;
+try {
+  const mockTbody = { innerHTML: '' };
+  globalThis.document = {
+    getElementById: (id) => (id === 'tabla-body-servicios' ? mockTbody : null),
+    querySelectorAll: () => []
+  };
+  globalThis.window.currentSession = { userId: 'superadmin', viewMode: 'superadmin' };
+  setOrdenTipoFilter('');
+  setOrdenSupervisorFilter('');
+  setOrdenAntiguedadRango('');
+  globalThis.getFilteredOrders = () => [
+    { id: 'oc-1', folio: 'OS-26001', estado: 'Completado', cliente: 'A', fecha: '2026-10-01' },
+    { id: 'oc-2', folio: 'OS-26002', estado: 'Cerrada', cliente: 'B', fecha: '2026-10-02' },
+    { id: 'oc-3', folio: 'OS-26003', estado: 'Cerrado', cliente: 'C', fecha: '2026-10-03' },
+    { id: 'oc-4', folio: 'OS-26004', estado: 'Pendiente', cliente: 'D', fecha: '2026-10-04' }
+  ];
+  setFiltroEstadoServicios('Completado');
+  assert.equal(globalThis.window._currentOrdenesFiltradas.length, 3, 'Filtro Completado debe incluir Completado, Cerrada y Cerrado (3 órdenes)');
+  assert.ok(!globalThis.window._currentOrdenesFiltradas.some(o => o.estado === 'Pendiente'), 'Filtro Completado no debe incluir órdenes Pendiente');
+  setFiltroEstadoServicios('');
+} finally {
+  if (prevDocOrd !== undefined) globalThis.document = prevDocOrd;
+  else delete globalThis.document;
+  if (prevGetFilteredOrdE) globalThis.getFilteredOrders = prevGetFilteredOrdE;
+  else delete globalThis.getFilteredOrders;
+  globalThis.window.currentSession = prevSessionOrdE;
+}
 
 console.log('  ✅ Listados, Filtros, Menús de Ordenación y Tabla de Órdenes (con Deduplicación Estricta): OK');
 
@@ -3118,6 +3306,36 @@ assert.equal(tktGenerado.cliente, 'Constructora Alfa', 'El cliente del ticket de
 assert.equal(tktGenerado.categoria, 'Refacción', 'La categoría del ticket debe ser Refacción');
 assert.equal(tktGenerado.refaccionesSeleccionadas.length, 1, 'Debe incluir las refacciones mapeadas');
 assert.equal(tktGenerado.refaccionesSeleccionadas[0].clave, 'FLT-01', 'La clave de refacción debe coincidir');
+
+// Test C.1: Reparación automática de orden con maquinaria desfasada respecto a su ticket vinculado
+const mockTkt = {
+  id: 'tkt-uuid-26816',
+  folio: 'TKT-26816',
+  cliente: 'EuroRent',
+  equipo: '[FI26032] Fiori DB460 (SN: 1772)'
+};
+const mockOrdDesfasada = {
+  id: 'ord-uuid-26349',
+  folio: 'OS-26349',
+  soporte: 'TKT-26816',
+  cliente: 'EuroRent',
+  equipo: '[FI26032] Fiori DB460 (SN: 1772)',
+  maquinaria_id: 'RU26100', // Desfasado por bug anterior de substring
+  modelo: 'RM70GO!',        // Desfasado
+  serie: 'SN',              // Desfasado
+  marca: 'RUBBLE MASTER'    // Desfasado
+};
+globalThis.tickets = [mockTkt];
+globalThis.window.tickets = [mockTkt];
+globalThis.ordenes = [mockOrdDesfasada];
+globalThis.window.ordenes = [mockOrdDesfasada];
+
+migrarOrdenesExistentesMaquinaria();
+
+assert.equal(mockOrdDesfasada.maquinaria_id, 'FI26032', 'La migración debe corregir maquinaria_id a FI26032');
+assert.equal(mockOrdDesfasada.modelo, 'DB460', 'La migración debe corregir el modelo a DB460');
+assert.equal(mockOrdDesfasada.serie, '1772', 'La migración debe corregir la serie a 1772');
+assert.equal(mockOrdDesfasada.marca, 'FIORI', 'La migración debe corregir la marca a FIORI');
 
 // Test C: Invocación defensiva en Node.js (sin DOM)
 assert.doesNotThrow(() => {
@@ -4883,6 +5101,247 @@ console.log('🧪 Verificando Separación de Técnicos Combinados por Comas...')
   assert.ok(juntasModJs.includes('safeGetJSON(\'sapi_tickets\''), 'src/modules/juntas.js debe contar con fallback resiliente a storage');
 
   console.log('  ✅ Paridad Total de Tickets, Eliminación de Límite 1500, Purga v3 y Sincronización Autoritativa: OK');
+}
+
+// 63. MÓDULO DE ENVÍOS - FOLIO SERIALIZADO (ENV-YYXXX), MIGRACIÓN RETROACTIVA Y MAPEO EN SUPABASE
+{
+  console.log('🧪 Verificando Sistema de Folios Serializados para Envíos (ENV-YYXXX), Migración y Supabase...');
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const rootDir = process.cwd();
+
+  const { generarSiguienteFolioEnvio, migrarFoliosEnviosExistentes } = await import('../src/modules/envios.js');
+  assert.equal(typeof generarSiguienteFolioEnvio, 'function', 'generarSiguienteFolioEnvio debe ser función');
+  assert.equal(typeof migrarFoliosEnviosExistentes, 'function', 'migrarFoliosEnviosExistentes debe ser función');
+
+  // 1. Generación de folio serializado ENV-YYXXX en Producción y Sandbox
+  const prevIsTestModeActiveWin = typeof window !== 'undefined' ? window.isTestModeActive : undefined;
+  const prevIsTestModeActiveGlobal = globalThis.isTestModeActive;
+
+  const setTestMode = (val) => {
+    if (typeof window !== 'undefined') window.isTestModeActive = () => val;
+    globalThis.isTestModeActive = () => val;
+  };
+
+  setTestMode(false);
+  const year2Digits = new Date().getFullYear().toString().slice(-2);
+  const folioProd = generarSiguienteFolioEnvio();
+  assert.ok(new RegExp(`^ENV-${year2Digits}\\d{3,}$`).test(folioProd), `Folio generado (${folioProd}) debe coincidir con ENV-${year2Digits}XXX en producción`);
+
+  // Generación en Modo Sandbox / Pruebas
+  setTestMode(true);
+  const folioSandbox = generarSiguienteFolioEnvio();
+  assert.ok(folioSandbox.startsWith(`ENV-PRUEBA-${year2Digits}`), `En sandbox debe generar ENV-PRUEBA-${year2Digits}XXX: ${folioSandbox}`);
+
+  // Restaurar modo producción para el resto de la prueba
+  setTestMode(false);
+
+  // 2. Migración retroactiva cronológica
+  const prevDbEnvios = localStorage.getItem('sapi_envios_db');
+  const prevTickets = globalThis.tickets;
+  try {
+    localStorage.setItem('sapi_envios_db', JSON.stringify([
+      { id: 'env-mig-1', fechaEnvio: '2026-01-10', guiaPedido: 'GUIA-01' },
+      { id: 'env-mig-2', fechaEnvio: '2026-02-15', guiaPedido: 'GUIA-02' },
+      { id: 'env-mig-3', fechaEnvio: '2026-03-20', guiaPedido: 'GUIA-03' }
+    ]));
+    globalThis.tickets = [
+      { id: 'tkt-mig-1', folio: 'TKT-26001', envios: [{ id: 'env-mig-1', fechaEnvio: '2026-01-10', guiaPedido: 'GUIA-01' }] }
+    ];
+
+    const migResult = migrarFoliosEnviosExistentes();
+    assert.equal(migResult, true, 'migrarFoliosEnviosExistentes debe retornar true al migrar');
+
+    const enviosMigrados = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+    assert.equal(enviosMigrados[0].folio, 'ENV-26001', 'El envío más antiguo debe recibir ENV-26001');
+    assert.equal(enviosMigrados[1].folio, 'ENV-26002', 'El segundo envío debe recibir ENV-26002');
+    assert.equal(enviosMigrados[2].folio, 'ENV-26003', 'El tercer envío debe recibir ENV-26003');
+
+    // Verificar que también se actualizó dentro del ticket
+    assert.equal(globalThis.tickets[0].envios[0].folio, 'ENV-26001', 'El envío dentro del ticket debe tener su folio sincronizado');
+
+    // El siguiente envío debe ser ENV-26004
+    const nextFolio = generarSiguienteFolioEnvio('2026-04-01');
+    assert.equal(nextFolio, 'ENV-26004', 'El siguiente folio tras la migración debe ser ENV-26004');
+
+    // 2.1 Verificar deduplicación de envíos fantasma auto- y foliado garantizado sin folios vacíos
+    const { obtenerTodosLosEnvios } = await import('../src/modules/envios.js');
+    localStorage.setItem('sapi_envios_db', JSON.stringify([
+      { id: 'env-real-1', folio: 'ENV-26001', ticketFolio: 'TKT-26803', ticketId: 'tkt-26803', fechaEnvio: '2026-11-21' }
+    ]));
+    globalThis.tickets = [
+      { id: 'tkt-26803', folio: 'TKT-26803', categoria: 'Refacción', pedidoSAP: 'PED-123', refaccionesSeleccionadas: [{ clave: 'PZA-1' }], envios: [{ id: 'auto-tkt-26803', folio: '' }] },
+      { id: 'tkt-os-26295-a', folio: 'TKT-OS-26295-A', categoria: 'Refacción', estado: 'Cerrado', cotAceptada: 'si', refaccionesSeleccionadas: [{ clave: 'ROJO-1' }], envios: [] }
+    ];
+
+    const todosResult = obtenerTodosLosEnvios();
+    // 1. Debe haber exactamente 1 envío para TKT-26803 (el real con ENV-26001, sin duplicado auto-)
+    const envs26803 = todosResult.filter(e => e.ticketFolio === 'TKT-26803');
+    assert.equal(envs26803.length, 1, 'TKT-26803 debe tener exactamente 1 envío (sin duplicado fantasma auto-)');
+    assert.equal(envs26803[0].folio, 'ENV-26001', 'El envío de TKT-26803 debe ser el real con su folio');
+
+    // 2. TKT-OS-26295-A (aceptado) debe tener su envío inicial con folio serializado, NO vacío
+    const envs26295 = todosResult.filter(e => e.ticketFolio === 'TKT-OS-26295-A');
+    assert.equal(envs26295.length, 1, 'TKT-OS-26295-A debe tener 1 envío generado');
+    assert.ok(envs26295[0].folio && envs26295[0].folio.startsWith('ENV-26'), `TKT-OS-26295-A debe tener un folio válido asignado: ${envs26295[0].folio}`);
+
+    // 3. Ningún envío en todosResult debe tener folio vacío o dash
+    assert.ok(!todosResult.some(e => !e.folio || e.folio === '—'), 'Ningún envío debe quedar sin folio');
+
+    // 2.2 Verificar que tickets RECHAZADOS (como TKT-26461) NUNCA generen ni muestren órdenes de envío
+    const { esTicketRechazado, ticketTienePedidoOEnvioValido, obtenerEnviosVinculadosATicket, asegurarGuiaEnvioParaTicket, purgarEnviosEnCotizacionSinPedido } = await import('../src/modules/envios.js');
+    const tktRechazado = {
+      id: 'tkt-26461',
+      folio: 'TKT-26461',
+      categoria: 'Refacción',
+      estado: 'Cerrado',
+      cotAceptada: 'no',
+      motivoRechazo: 'CAMBIO DE RAZON SOCIAL',
+      refaccionesSeleccionadas: [{ clave: '270231', descripcion: 'PLC RM120X' }],
+      envios: [{ id: 'env-dup-1', folio: 'ENV-26433', paqueteria: 'Por Definir', guiaPedido: '' }]
+    };
+    assert.equal(esTicketRechazado(tktRechazado), true, 'esTicketRechazado debe detectar ticket Cerrado con cotAceptada=no');
+    assert.equal(ticketTienePedidoOEnvioValido(tktRechazado), false, 'Ticket rechazado NO debe calificar para orden de envío');
+    assert.equal(asegurarGuiaEnvioParaTicket(tktRechazado), null, 'asegurarGuiaEnvioParaTicket debe retornar null para ticket rechazado');
+
+    // 2.3 Verificar que tickets en estado Refacciones sin aceptar / sin pedido (como TKT-26515) NO generen ni muestren orden de envío
+    const tktRefaccionesSinAceptar = {
+      id: 'tkt-26515',
+      folio: 'TKT-26515',
+      categoria: 'Refacción',
+      estado: 'Refacciones',
+      cotAceptada: '',
+      pedidoSAP: '',
+      refaccionesSeleccionadas: [{ clave: 'REF-1', descripcion: 'Cabezal de lavado' }],
+      envios: [{ id: 'env-ref-dummy', folio: 'ENV-26071', paqueteria: 'Por Definir', guiaPedido: '' }]
+    };
+    assert.equal(ticketTienePedidoOEnvioValido(tktRefaccionesSinAceptar), false, 'Ticket en estado Refacciones sin aceptar ni pedido NO debe calificar para envío');
+    assert.equal(asegurarGuiaEnvioParaTicket(tktRefaccionesSinAceptar), null, 'No debe generarse guía automática para ticket en Refacciones sin aceptar');
+
+    localStorage.setItem('sapi_envios_db', JSON.stringify([
+      { id: 'env-dup-1', folio: 'ENV-26433', ticketId: 'tkt-26461', ticketFolio: 'TKT-26461', paqueteria: 'Por Definir', guiaPedido: '' },
+      { id: 'env-dup-2', folio: 'ENV-26433', ticketId: 'tkt-26461', ticketFolio: 'TKT-26461', paqueteria: 'Por Definir', guiaPedido: '' },
+      { id: 'env-ref-dummy', folio: 'ENV-26071', ticketId: 'tkt-26515', ticketFolio: 'TKT-26515', paqueteria: 'Por Definir', guiaPedido: '' },
+      { id: 'env-ok-1', folio: 'ENV-26010', ticketId: 'tkt-ok-1', ticketFolio: 'TKT-26900', paqueteria: 'Por Definir', guiaPedido: '' },
+      { id: 'env-ok-2', folio: 'ENV-26010', ticketId: 'tkt-ok-1', ticketFolio: 'TKT-26900', paqueteria: 'Por Definir', guiaPedido: '' }
+    ]));
+    globalThis.tickets = [
+      tktRechazado,
+      tktRefaccionesSinAceptar,
+      { id: 'tkt-ok-1', folio: 'TKT-26900', categoria: 'Refacción', estado: 'Refacciones', pedidoSAP: 'PED-900', refaccionesSeleccionadas: [{ clave: 'PZA-9' }], envios: [] }
+    ];
+
+    assert.equal(obtenerEnviosVinculadosATicket(tktRechazado).length, 0, 'Ticket rechazado NO debe mostrar ninguna guía vinculada en su detalle');
+    assert.equal(obtenerEnviosVinculadosATicket(tktRefaccionesSinAceptar).length, 0, 'Ticket en Refacciones sin aceptar NO debe mostrar ninguna guía vinculada en su detalle');
+    purgarEnviosEnCotizacionSinPedido();
+    const dbTrasPurga = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+    assert.equal(dbTrasPurga.filter(e => e.ticketId === 'tkt-26461').length, 0, 'purgarEnviosEnCotizacionSinPedido debe eliminar envíos de tickets rechazados');
+    assert.equal(dbTrasPurga.filter(e => e.ticketId === 'tkt-26515').length, 0, 'purgarEnviosEnCotizacionSinPedido debe eliminar envíos dummy de tickets en Refacciones sin aceptar');
+    assert.equal(dbTrasPurga.filter(e => e.ticketId === 'tkt-ok-1').length, 1, 'purgarEnviosEnCotizacionSinPedido debe deduplicar envíos dummy repetidos para el mismo ticket');
+    assert.equal(obtenerEnviosVinculadosATicket(globalThis.tickets[2]).length, 1, 'Ticket válido con pedido SAP debe mostrar exactamente 1 tarjeta de envío');
+
+    // Al aceptarse el ticket (estado: Cerrado, cotAceptada: 'si'), SÍ debe calificar y generar guía
+    const tktAceptadoAhora = { ...tktRefaccionesSinAceptar, estado: 'Cerrado', cotAceptada: 'si', envios: [] };
+    assert.equal(ticketTienePedidoOEnvioValido(tktAceptadoAhora), true, 'Ticket ya aceptado (Cerrado + cotAceptada=si) SÍ debe calificar para orden de envío');
+
+    // 2.4 Verificar eliminarEnvio borra de sapi_envios_db y t.envios, y evita regeneración si era la última guía
+    const { eliminarEnvio } = await import('../src/modules/envios.js');
+    const prevConfirm = globalThis.window.confirmarAccion;
+    const prevDelSupa = globalThis.window.deleteFromSupabase;
+    let deletedFromCloudId = null;
+    try {
+      globalThis.window.confirmarAccion = async () => true;
+      globalThis.window.deleteFromSupabase = async (tabla, id) => { deletedFromCloudId = `${tabla}:${id}`; };
+
+      const tktDel = {
+        id: 'tkt-del-1',
+        folio: 'TKT-26559',
+        categoria: 'Refacción',
+        estado: 'Cerrado',
+        cotAceptada: 'si',
+        pedidoSAP: '1200724',
+        refaccionesSeleccionadas: [{ clave: '0PS0000192N', descripcion: 'Celda de carga' }],
+        envios: [
+          { id: 'env-keep-1', folio: 'ENV-26615', ticketId: 'tkt-del-1', paqueteria: 'Otra', guiaPedido: 'N/A', llego: true },
+          { id: 'env-del-2', folio: 'ENV-26623', ticketId: 'tkt-del-1', paqueteria: 'Por Definir', guiaPedido: '' }
+        ]
+      };
+      globalThis.tickets = [tktDel];
+      localStorage.setItem('sapi_envios_db', JSON.stringify([
+        { id: 'env-keep-1', folio: 'ENV-26615', ticketId: 'tkt-del-1', ticketFolio: 'TKT-26559', paqueteria: 'Otra', guiaPedido: 'N/A', llego: true },
+        { id: 'env-del-2', folio: 'ENV-26623', ticketId: 'tkt-del-1', ticketFolio: 'TKT-26559', paqueteria: 'Por Definir', guiaPedido: '' }
+      ]));
+
+      await eliminarEnvio('env-del-2', 'tkt-del-1');
+
+      const dbDespuesDel = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+      assert.equal(dbDespuesDel.some(e => e.id === 'env-del-2'), false, 'eliminarEnvio debe borrar la guía de sapi_envios_db');
+      assert.equal(tktDel.envios.length, 1, 'eliminarEnvio debe quitar la guía de ticket.envios conservando la otra');
+      assert.equal(deletedFromCloudId, 'envios:env-del-2', 'eliminarEnvio debe invocar deleteFromSupabase para envios');
+
+      // Eliminar la última guía del ticket debe activar envioOmitido y evitar regeneración
+      await eliminarEnvio('env-keep-1', 'tkt-del-1');
+      assert.equal(tktDel.envios.length, 0, 'Al eliminar la última guía, ticket.envios debe quedar vacío');
+      assert.equal(tktDel.envioOmitido, true, 'Al eliminar la última guía, debe marcarse envioOmitido=true');
+      assert.equal(ticketTienePedidoOEnvioValido(tktDel), false, 'Ticket con envioOmitido=true y sin guías no debe regenerar guía automáticamente');
+    } finally {
+      globalThis.window.confirmarAccion = prevConfirm;
+      globalThis.window.deleteFromSupabase = prevDelSupa;
+    }
+  } finally {
+    if (prevDbEnvios !== null) localStorage.setItem('sapi_envios_db', prevDbEnvios);
+    else localStorage.removeItem('sapi_envios_db');
+    globalThis.tickets = prevTickets;
+    if (typeof window !== 'undefined') window.isTestModeActive = prevIsTestModeActiveWin;
+    globalThis.isTestModeActive = prevIsTestModeActiveGlobal;
+  }
+
+  // 3. Sincronización Supabase
+  const supaSyncJs = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+  assert.ok(supaSyncJs.includes('folio: e.folio || null'), 'envioToRow debe mapear folio');
+  assert.ok(supaSyncJs.includes("folio: r.folio || ''"), 'rowToEnvio debe mapear folio');
+  assert.ok(supaSyncJs.includes('es_prueba: !!(e.esPrueba'), 'envioToRow debe mapear es_prueba');
+  assert.ok(supaSyncJs.includes('esPrueba: !!(r.es_prueba'), 'rowToEnvio debe mapear esPrueba');
+  assert.ok(supaSyncJs.includes('delete rowFallback.folio') && supaSyncJs.includes('delete rowFallback.es_prueba'), 'pushToSupabase debe manejar fallback defensivo si falta la columna en supabase');
+
+  // 4. Archivo de migración SQL
+  const migrationSql = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0053_add_folio_to_envios.sql'), 'utf8');
+  assert.ok(migrationSql.includes('ALTER TABLE public.envios') && migrationSql.includes('ADD COLUMN IF NOT EXISTS folio TEXT'), 'Migración 0053 debe alterar tabla public.envios agregando folio');
+  assert.ok(migrationSql.includes('ADD COLUMN IF NOT EXISTS es_prueba BOOLEAN DEFAULT false;'), 'Migración 0053 debe agregar columna es_prueba');
+  assert.ok(migrationSql.includes('CREATE INDEX IF NOT EXISTS idx_envios_folio'), 'Migración 0053 debe crear índice idx_envios_folio');
+  assert.ok(migrationSql.includes('CREATE INDEX IF NOT EXISTS idx_envios_es_prueba'), 'Migración 0053 debe crear índice idx_envios_es_prueba');
+
+  // 5. Interfaz HTML y Modales
+  const enviosHtml = fs.readFileSync(path.join(rootDir, 'src/html/views/envios.html'), 'utf8');
+  assert.ok(enviosHtml.includes('>Folio</th>'), 'src/html/views/envios.html debe contener el encabezado Folio');
+
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+  assert.ok(indexHtml.includes('>Folio</th>'), 'index.html debe contener el encabezado Folio sincronizado');
+
+  // 6. Paridad en archivos raíz y src/modules/
+  const enviosJs = fs.readFileSync(path.join(rootDir, 'envios.js'), 'utf8');
+  const enviosModJs = fs.readFileSync(path.join(rootDir, 'src/modules/envios.js'), 'utf8');
+  assert.ok(enviosJs.includes('generarSiguienteFolioEnvio'), 'envios.js debe incluir generarSiguienteFolioEnvio');
+  assert.ok(enviosModJs.includes('generarSiguienteFolioEnvio'), 'src/modules/envios.js debe incluir generarSiguienteFolioEnvio');
+  assert.ok(enviosJs.includes('migrarFoliosEnviosExistentes'), 'envios.js debe incluir migrarFoliosEnviosExistentes');
+  assert.ok(enviosModJs.includes('migrarFoliosEnviosExistentes'), 'src/modules/envios.js debe incluir migrarFoliosEnviosExistentes');
+  assert.ok(enviosJs.includes("data-label=\"Folio\""), 'envios.js debe renderizar celda de Folio en tabla');
+  assert.ok(enviosModJs.includes("data-label=\"Folio\""), 'src/modules/envios.js debe renderizar celda de Folio en tabla');
+  assert.ok(enviosJs.includes('Folio Envío'), 'envios.js debe incluir Folio Envío en detalle modal y exportación excel');
+  assert.ok(enviosModJs.includes('Folio Envío'), 'src/modules/envios.js debe incluir Folio Envío en detalle modal y exportación excel');
+
+  const tktDetalleJs = fs.readFileSync(path.join(rootDir, 'tickets_detalle.js'), 'utf8');
+  const tktDetalleModJs = fs.readFileSync(path.join(rootDir, 'src/modules/tickets_detalle.js'), 'utf8');
+  assert.ok(tktDetalleJs.includes('env.folio'), 'tickets_detalle.js debe renderizar el folio en el banner del ticket');
+  assert.ok(tktDetalleModJs.includes('env.folio'), 'src/modules/tickets_detalle.js debe renderizar el folio en el banner del ticket');
+
+  // 7. Aislamiento en Sandbox / isTestData
+  const appJs = fs.readFileSync(path.join(rootDir, 'app.js'), 'utf8');
+  const clienteJs = fs.readFileSync(path.join(rootDir, 'cliente.js'), 'utf8');
+  assert.ok(appJs.includes("upper.startsWith('ENV-PRUEBA')"), 'app.js debe reconocer ENV-PRUEBA en isTestData');
+  assert.ok(clienteJs.includes("upper.startsWith('ENV-PRUEBA')"), 'cliente.js debe reconocer ENV-PRUEBA en isTestData');
+
+  console.log('  ✅ Folios de Envío Serializados (ENV-YYXXX / ENV-PRUEBA-YYXXX), Migración Retroactiva, Sandbox Isolation, Mapeo Supabase y Paridad UI: OK');
 }
 
 console.log('\n🎉 ¡TODAS LAS PRUEBAS DE MÓDULOS PASARON CON ÉXITO (100%)!\n');

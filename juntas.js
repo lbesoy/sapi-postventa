@@ -640,19 +640,27 @@ window.obtenerTodosLosPendientes = function() {
       let tecnicoAsoc = '';
       let responsableElegido = '';
 
-      // 1. Evaluar si el envío trae responsable explícito
-      if (e.responsable && !isPaqFn(e.responsable) && !isExclFn(e.responsable)) {
-        if (isSupFn(e.responsable)) {
-          responsableElegido = e.responsable;
-        } else if (isTecFn(e.responsable)) {
-          tecnicoAsoc = e.responsable;
-        } else if (String(e.responsable).toLowerCase().includes('almacen') || String(e.responsable).toLowerCase().includes('compras') || String(e.responsable).toLowerCase().includes('logistica')) {
-          responsableElegido = 'Almacén y Compras';
+      // 1. Evaluar si el envío trae responsable explícito (del propio envío o guardado en el ticket)
+      const explicitResp = (e.responsable && String(e.responsable).trim()) 
+        ? String(e.responsable).trim() 
+        : ((tPadre && tPadre.responsableEnvio && String(tPadre.responsableEnvio).trim()) ? String(tPadre.responsableEnvio).trim() : '');
+
+      if (explicitResp) {
+        if (explicitResp === 'Sin Asignar' || explicitResp === 'sin_asignar' || explicitResp === '-') {
+          responsableElegido = 'Sin Asignar';
+        } else if (!isPaqFn(explicitResp) && !isExclFn(explicitResp)) {
+          if (isSupFn(explicitResp)) {
+            responsableElegido = explicitResp;
+          } else if (isTecFn(explicitResp)) {
+            tecnicoAsoc = explicitResp;
+          } else if (String(explicitResp).toLowerCase().includes('almacen') || String(explicitResp).toLowerCase().includes('compras') || String(explicitResp).toLowerCase().includes('logistica')) {
+            responsableElegido = 'Almacén y Compras';
+          }
         }
       }
 
-      // 2. Si no hay responsable supervisor asignado aún, buscar en el ticket padre
-      if (tPadre) {
+      // 2. Si no hay responsable supervisor asignado explícitamente, buscar en el ticket padre
+      if (tPadre && !responsableElegido) {
         // Identificar técnico asociado para trazabilidad en el título
         if (!tecnicoAsoc) {
           const tTec = tPadre.asignado || tPadre.tecnico || '';
@@ -664,29 +672,27 @@ window.obtenerTodosLosPendientes = function() {
         }
 
         // Buscar supervisor asignado al ticket
-        if (!responsableElegido || !isSupFn(responsableElegido)) {
-          if (tPadre.supervisor && isSupFn(tPadre.supervisor)) {
-            responsableElegido = tPadre.supervisor;
-          } else if (tPadre.asignado && isSupFn(tPadre.asignado)) {
-            responsableElegido = tPadre.asignado;
-          } else if (tPadre.cliente && typeof clientesDb !== 'undefined' && Array.isArray(clientesDb)) {
-            const cli = clientesDb.find(c => c && c.nombre && (
-              (typeof normalizarTextoJunta === 'function' ? normalizarTextoJunta(c.nombre) : String(c.nombre).toLowerCase().trim()) === 
-              (typeof normalizarTextoJunta === 'function' ? normalizarTextoJunta(tPadre.cliente) : String(tPadre.cliente).toLowerCase().trim())
-            ));
-            if (cli) {
-              if (cli.supervisorAsignado && isSupFn(cli.supervisorAsignado)) {
-                responsableElegido = cli.supervisorAsignado;
-              } else if (Array.isArray(cli.supervisoresAsignados) && cli.supervisoresAsignados.length > 0) {
-                const supName = cli.supervisoresAsignados.map(idOrName => {
-                  if (typeof usuarios !== 'undefined' && Array.isArray(usuarios)) {
-                    const u = usuarios.find(usr => usr.id === idOrName || usr.nombre === idOrName);
-                    if (u && u.nombre) return u.nombre;
-                  }
-                  return idOrName;
-                }).find(n => isSupFn(n));
-                if (supName) responsableElegido = supName;
-              }
+        if (tPadre.supervisor && isSupFn(tPadre.supervisor)) {
+          responsableElegido = tPadre.supervisor;
+        } else if (tPadre.asignado && isSupFn(tPadre.asignado)) {
+          responsableElegido = tPadre.asignado;
+        } else if (tPadre.cliente && typeof clientesDb !== 'undefined' && Array.isArray(clientesDb)) {
+          const cli = clientesDb.find(c => c && c.nombre && (
+            (typeof normalizarTextoJunta === 'function' ? normalizarTextoJunta(c.nombre) : String(c.nombre).toLowerCase().trim()) === 
+            (typeof normalizarTextoJunta === 'function' ? normalizarTextoJunta(tPadre.cliente) : String(tPadre.cliente).toLowerCase().trim())
+          ));
+          if (cli) {
+            if (cli.supervisorAsignado && isSupFn(cli.supervisorAsignado)) {
+              responsableElegido = cli.supervisorAsignado;
+            } else if (Array.isArray(cli.supervisoresAsignados) && cli.supervisoresAsignados.length > 0) {
+              const supName = cli.supervisoresAsignados.map(idOrName => {
+                if (typeof usuarios !== 'undefined' && Array.isArray(usuarios)) {
+                  const u = usuarios.find(usr => usr.id === idOrName || usr.nombre === idOrName);
+                  if (u && u.nombre) return u.nombre;
+                }
+                return idOrName;
+              }).find(n => isSupFn(n));
+              if (supName) responsableElegido = supName;
             }
           }
         }
@@ -962,6 +968,7 @@ window.setJuntaViewMode = function(mode) {
 
 // Poblar selectores de clientes y responsables (sin combinaciones, usuarios únicos individuales)
 window.poblarFiltrosJuntaSelectores = function() {
+  if (typeof document === 'undefined') return;
   const todos = window.obtenerTodosLosPendientes();
   
   // Clientes únicos
@@ -1701,22 +1708,27 @@ function generarHtmlTarjetaJunta(item, tecnicosDisponibles) {
   }
 
   // Selector de reasignación rápida:
-  // - Tickets y Envíos: Supervisores (y Almacén y Compras para envíos)
+  // - Tickets y Envíos: Supervisores (sin Almacén y Compras en opciones)
   // - Órdenes y Levantamientos: Técnicos operativos
   const listaDisponibles = (item.tipo === 'ticket' || item.tipo === 'envio') 
     ? (() => {
         const sups = typeof window.obtenerListaSupervisoresJunta === 'function' ? window.obtenerListaSupervisoresJunta() : [];
-        if (item.tipo === 'envio') {
-          return ['Almacén y Compras', ...sups.filter(s => s !== 'Almacén y Compras')];
-        }
-        return sups;
+        return sups.filter(s => {
+          if (!s) return false;
+          const sNorm = (typeof normalizarTextoJunta === 'function' ? normalizarTextoJunta(s) : String(s).toLowerCase().trim());
+          return !sNorm.includes('almacen') && !sNorm.includes('compras');
+        });
       })()
     : (tecnicosDisponibles && tecnicosDisponibles.length > 0 ? tecnicosDisponibles : (typeof window.obtenerListaTecnicosJunta === 'function' ? window.obtenerListaTecnicosJunta() : []));
 
   let primerResp = (item.responsablesList && item.responsablesList[0]) ? item.responsablesList[0] : 'Sin Asignar';
+  const normPrimer = (typeof normalizarTextoJunta === 'function' ? normalizarTextoJunta(primerResp) : String(primerResp).toLowerCase().trim());
+  if (normPrimer.includes('almacen') || normPrimer.includes('compras')) {
+    primerResp = 'Sin Asignar';
+  }
   if ((item.tipo === 'ticket' || item.tipo === 'envio') && primerResp !== 'Sin Asignar') {
     const isSup = listaDisponibles.some(s => normalizarTextoJunta(s) === normalizarTextoJunta(primerResp));
-    if (!isSup) primerResp = item.tipo === 'envio' ? 'Almacén y Compras' : 'Sin Asignar';
+    if (!isSup) primerResp = 'Sin Asignar';
   }
 
   let tecOptionsHtml = `<option value="${escapeHTML(primerResp)}" selected>${escapeHTML(primerResp)}</option>`;
@@ -1724,7 +1736,8 @@ function generarHtmlTarjetaJunta(item, tecnicosDisponibles) {
     tecOptionsHtml += `<option value="Sin Asignar">Sin Asignar</option>`;
   }
   listaDisponibles.forEach(tec => {
-    if (normalizarTextoJunta(tec) !== normalizarTextoJunta(primerResp) && tec !== 'Sin Asignar') {
+    const tecNorm = (typeof normalizarTextoJunta === 'function') ? normalizarTextoJunta(tec) : String(tec).toLowerCase().trim();
+    if (tecNorm !== normalizarTextoJunta(primerResp) && tec !== 'Sin Asignar' && !tecNorm.includes('almacen') && !tecNorm.includes('compras')) {
       tecOptionsHtml += `<option value="${escapeHTML(tec)}">${escapeHTML(tec)}</option>`;
     }
   });
@@ -1906,6 +1919,7 @@ function generarHtmlTarjetaJunta(item, tecnicosDisponibles) {
 
 // Renderizado principal del panel de juntas
 window.renderJuntaRevision = function() {
+  if (typeof document === 'undefined') return;
   const container = document.getElementById('junta-cards-container');
   if (!container) return;
 
@@ -2317,12 +2331,101 @@ window.juntaReasignarTecnico = async function(tipo, id, nuevoResponsable) {
         if (window.pushToSupabase) await window.pushToSupabase('levantamientos', l);
       }
     } else if (tipo === 'envio') {
-      const envs = (typeof envios !== 'undefined' && envios) ? envios : (_safeGet('sapi_envios_db', []));
-      const e = envs.find(x => x.id === id);
-      if (e) {
-        e.responsable = valFinal;
-        if (typeof safeSetJSON === 'function') safeSetJSON('sapi_envios_db', envs);
-        if (window.pushToSupabase) await window.pushToSupabase('envios', e);
+      const respGuardar = (nuevoResponsable === 'Sin Asignar' || nuevoResponsable === '-') ? 'Sin Asignar' : nuevoResponsable;
+
+      let tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets) && tickets.length > 0)
+        ? tickets
+        : ((typeof window !== 'undefined' && Array.isArray(window.tickets) && window.tickets.length > 0)
+          ? window.tickets
+          : ((typeof safeGetJSON === 'function' ? safeGetJSON('sapi_tickets', []) : (typeof window.safeGetJSON === 'function' ? window.safeGetJSON('sapi_tickets', []) : JSON.parse(localStorage.getItem('sapi_tickets') || '[]'))) || []));
+
+      const rawTicketId = String(id || '').startsWith('auto-') ? String(id).substring(5) : '';
+
+      const todosEnv = (typeof window !== 'undefined' && typeof window.obtenerTodosLosEnvios === 'function')
+        ? window.obtenerTodosLosEnvios()
+        : [];
+      const matchEnv = todosEnv.find(ev => ev && (ev.id === id || (rawTicketId && ev.id === rawTicketId)));
+
+      let dbEnvios = (typeof safeGetJSON === 'function') 
+        ? safeGetJSON('sapi_envios_db', []) 
+        : ((typeof window !== 'undefined' && typeof window.safeGetJSON === 'function') 
+          ? window.safeGetJSON('sapi_envios_db', []) 
+          : JSON.parse(localStorage.getItem('sapi_envios_db') || '[]'));
+
+      let dbe = dbEnvios.find(ev => ev && (ev.id === id || (rawTicketId && (ev.id === rawTicketId || ev.ticketId === rawTicketId))));
+
+      const targetTicketId = (matchEnv && (matchEnv.ticketId || matchEnv.ticketFolio)) 
+        || (dbe && (dbe.ticketId || dbe.ticketFolio)) 
+        || rawTicketId;
+
+      let t = tkts.find(tk => tk && (
+        tk.id === id || 
+        tk.folio === id || 
+        (targetTicketId && (tk.id === targetTicketId || tk.folio === targetTicketId)) || 
+        (Array.isArray(tk.envios) && tk.envios.some(ev => ev && (ev.id === id || (rawTicketId && ev.id === rawTicketId))))
+      ));
+
+      if (matchEnv) {
+        matchEnv.responsable = respGuardar;
+      }
+
+      let evInTicket = null;
+      if (t) {
+        if (!Array.isArray(t.envios)) t.envios = [];
+        evInTicket = t.envios.find(ev => ev && (ev.id === id || (rawTicketId && ev.id === rawTicketId) || ev.id === `auto-${t.id}`));
+        if (!evInTicket) {
+          evInTicket = {
+            id: id.startsWith('auto-') ? id : (matchEnv ? matchEnv.id : `auto-${t.id}`),
+            paqueteria: (matchEnv && matchEnv.paqueteria) || t.paqueteria || 'Por Definir',
+            guiaPedido: (matchEnv && matchEnv.guiaPedido) || t.guiaPedido || '',
+            urlRastreo: (typeof window.obtenerUrlRastreoPaqueteria === 'function') ? window.obtenerUrlRastreoPaqueteria(t.paqueteria, t.guiaPedido) : '',
+            fechaPedido: (matchEnv && matchEnv.fechaPedido) || t.fechaPedido || (t.fechaCreacion ? t.fechaCreacion.split('T')[0] : (t.fecha ? t.fecha.split('T')[0] : '')),
+            fechaEntrega: (matchEnv && matchEnv.fechaEntrega) || t.fechaEntrega || '',
+            llego: matchEnv ? !!matchEnv.llego : false,
+            fechaLlegada: (matchEnv && matchEnv.fechaLlegada) || '',
+            parts: (matchEnv && matchEnv.parts) || (t.refaccionesSeleccionadas || []).map(p => ({
+              clave: p.clave || p.codigo || '',
+              descripcion: p.descripcion || p.nombre || '',
+              cantidad: p.cantidad || 1
+            })),
+            pdfGuia: (matchEnv && matchEnv.pdfGuia) || t.pdfGuia || '',
+            notas: (matchEnv && matchEnv.notas) || t.notas || '',
+            responsable: respGuardar
+          };
+          t.envios.push(evInTicket);
+        } else {
+          evInTicket.responsable = respGuardar;
+        }
+        t.responsableEnvio = respGuardar;
+
+        if (typeof safeSetJSON === 'function') safeSetJSON('sapi_tickets', tkts);
+        else if (typeof localStorage !== 'undefined') localStorage.setItem('sapi_tickets', JSON.stringify(tkts));
+        if (typeof window !== 'undefined') window.tickets = tkts;
+
+        if (window.pushToSupabase) {
+          await window.pushToSupabase('tickets', t).catch(err => console.warn('[Juntas Reasignar Envio Tickets Sync] Error:', err));
+        }
+      }
+
+      if (dbe) {
+        dbe.responsable = respGuardar;
+      } else if (evInTicket && t) {
+        dbEnvios.unshift({
+          ...evInTicket,
+          ticketId: t.id,
+          ticketFolio: t.folio || t.id,
+          ticketAsunto: t.asunto || '',
+          cliente: t.cliente || 'Sin cliente',
+          sitio: t.sitio || 'General',
+          responsable: respGuardar
+        });
+      }
+
+      if (typeof safeSetJSON === 'function') safeSetJSON('sapi_envios_db', dbEnvios);
+      else if (typeof localStorage !== 'undefined') localStorage.setItem('sapi_envios_db', JSON.stringify(dbEnvios));
+
+      if (window.pushToSupabase && (dbe || evInTicket)) {
+        await window.pushToSupabase('envios', dbe || evInTicket).catch(err => console.warn('[Juntas Reasignar Envio Sync] Error:', err));
       }
     }
 

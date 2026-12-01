@@ -99,7 +99,10 @@ function setFiltroEstadoServiciosChip(estado, btn) {
 
 function setFiltroEstadoServicios(estado) {
   filtroEstadoServicios = estado;
-  if (typeof window !== 'undefined') window.filtroEstadoServicios = estado;
+  if (typeof window !== 'undefined') {
+    window.filtroEstadoServicios = estado;
+    window.ordenPageLimit = 50;
+  }
   if (typeof document !== 'undefined') {
     document.querySelectorAll('.mobile-status-chips-scroll .status-chip').forEach(c => {
       const chipEstado = c.getAttribute('data-estado') || '';
@@ -716,7 +719,14 @@ function renderTabla(ctx) {
   });
 
   if (isServiciosView && filtroEstadoServicios) {
-    filtradas = filtradas.filter(o => (o.estado || '').toLowerCase() === filtroEstadoServicios.toLowerCase());
+    const fEst = filtroEstadoServicios.toLowerCase().trim();
+    filtradas = filtradas.filter(o => {
+      const oEst = String(o.estado || '').toLowerCase().trim();
+      if (['completado', 'completada', 'completadas', 'cerrada', 'cerrado'].includes(fEst)) {
+        return ['completado', 'completada', 'cerrada', 'cerrado'].includes(oEst);
+      }
+      return oEst === fEst;
+    });
   }
 
   // Filtro por Tipo de Servicio

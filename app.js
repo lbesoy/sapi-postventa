@@ -1812,6 +1812,8 @@ function isTestData(item) {
         upper.startsWith('LEV-PRUEBA') ||
         upper.startsWith('REN-PRUEBA') ||
         upper.startsWith('SP-PRUEBA') ||
+        upper.startsWith('SNP-PRUEBA') ||
+        upper.startsWith('ENV-PRUEBA') ||
         upper.startsWith('TEST-') ||
         upper.startsWith('PRUEBA-') ||
         /^TKT-OS00\d+/i.test(upper) ||
@@ -2169,6 +2171,8 @@ if (typeof window !== 'undefined' && typeof window.updateEnviosBadge !== 'functi
           dbEnvios = dbEnvios.filter(dbe => isTestData(dbe) === activeSandbox);
         }
         dbEnvios.forEach(dbe => {
+          if (!dbe || !dbe.id) return;
+          if (!dbe.ticketId && dbe.ticketFolio === 'Directo') return;
           if (dbe.estatus === 'En Tránsito') countTransito++;
         });
       } catch(e) {}

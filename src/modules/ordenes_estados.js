@@ -180,14 +180,34 @@ async function generarBase64Pdf(ordenId) {
       'HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'
     };
 
+    // Si existe la función unificada de resolución de maquinaria, usarla preferentemente
+    const resolver = (typeof window !== 'undefined' && window.resolverMaquinariaCompleta) ? window.resolverMaquinariaCompleta : (typeof resolverMaquinariaCompleta === 'function' ? resolverMaquinariaCompleta : null);
+    if (resolver && ord.equipo) {
+      const res = resolver(ord.equipo, ord.cliente);
+      if (res && (res.maquinariaId || res.modeloStr)) {
+        let fMarca = res.marcaStr || '';
+        fMarca = MARCAS_RENDER[(fMarca || '').toUpperCase()] || fMarca || '—';
+        return {
+          marca: fMarca || '—',
+          modelo: res.modeloStr || ord.modelo || '—',
+          serie: res.serieStr || ord.serie || '—',
+          idInterno: res.maquinariaId || '—'
+        };
+      }
+    }
+
     let rawModelo = ord.modelo || '';
     let rawMarca = ord.marca || (ord.equipo ? ord.equipo.split(' ')[0] : '');
     let rawSerie = ord.serie || '';
     let extractedId = '';
 
+    const matchEq = String(ord.equipo || '').match(/\[([A-Za-z0-9_-]+)\]/);
+    if (matchEq) {
+      extractedId = matchEq[1].trim();
+    }
     const matchMod = String(rawModelo).match(/^\s*\[([A-Za-z0-9_-]+)\]\s*(.*)$/);
     if (matchMod) {
-      extractedId = matchMod[1];
+      if (!extractedId) extractedId = matchMod[1];
       rawModelo = matchMod[2].trim();
     }
     const matchMarca = String(rawMarca).match(/^\s*\[([A-Za-z0-9_-]+)\]\s*$/);
@@ -200,7 +220,7 @@ async function generarBase64Pdf(ordenId) {
     const cliList = getClientesDb();
 
     let maq = null;
-    const targetId = ord.maquinaria_id || extractedId;
+    const targetId = extractedId || ord.maquinaria_id;
     if (targetId) {
       maq = maqList.find(m => m && (m.id === targetId || m.idInterno === targetId));
       if (!maq) {

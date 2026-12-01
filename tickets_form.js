@@ -1043,49 +1043,15 @@ function actualizarCamposMaquinaOrden() {
   const series = [];
   const ecos = [];
   
-  const MARCAS_RENDER = {'ETP':'ESSER TWIN PIPES','BCR':'BCR','PTZ':'PUTZMEISTER','SCH':'SCHWING','CIF':'CIFA','MTM':'MTM','MCN':'MCNELIUS','LON':'LONDON','CAS':'CASAGRANDE','OTM':'OTRAS MARCAS','CNF':'CONFORMS','TFB':'TEUFELBERGER','RBC':'REBEL CRUSHER','RBM':'RUBBLE MASTER','FIO':'FIORI','EVE':'EVERDIGM','POR':'PORTAFILL','SIM':'SIMEM','TUR':'TURBOSOL','MBC':'MB CUCHARAS','DOR':'DORNER','KNK':'KINGKONG','HYU':'HYUNDAI EVERDIGM','HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'};
-  const matchMaquina = (m, name) => {
-    const cleanId = m.idInterno || m.id || '';
-    const isUUID = cleanId && cleanId.length > 30 && cleanId.includes('-');
-    const idDisplay = (cleanId && !isUUID) ? `[${cleanId}] ` : '';
-    const mFullName = MARCAS_RENDER[(m.marca || '').toUpperCase()] || m.marca || '';
-    const mName = `${idDisplay}${mFullName} ${m.modelo || ''} (SN: ${m.serie || ''})`.trim();
-    return name === mName || name === cleanId || name === m.serie;
-  };
-  
-  chips.forEach(cName => {
-    let maq = null;
-    clientesDb.forEach(c => {
-      if (c.maquinas) {
-        const found = c.maquinas.find(m => matchMaquina(m, cName));
-        if (found) maq = found;
-      }
-    });
-    if (!maq) maq = maquinariaDb.find(m => matchMaquina(m, cName));
-    
-    if (maq) {
-      if (maq.modelo) modelos.push(maq.modelo);
-      if (maq.serie) series.push(maq.serie);
-      if (maq.no_economico) ecos.push(maq.no_economico);
-    } else {
-      if (cName.includes('(SN: ')) {
-        const parts = cName.split('(SN: ');
-        const s = parts[1].replace(')', '').trim();
-        let left = parts[0].trim();
-        if (left.startsWith('[') && left.includes(']')) {
-          left = left.substring(left.indexOf(']') + 1).trim();
-        }
-        modelos.push(left);
-        series.push(s);
-      } else {
-        modelos.push(cName);
-      }
-    }
-  });
-  
-  document.getElementById('f-modelo').value = [...new Set(modelos)].join(', ');
-  document.getElementById('f-serie').value = [...new Set(series)].join(', ');
-  document.getElementById('f-eco').value = [...new Set(ecos)].join(', ');
+  const cliName = document.getElementById('f-cliente')?.value || '';
+  const maqRes = (typeof window.resolverMaquinariaCompleta === 'function')
+    ? window.resolverMaquinariaCompleta(chips.join(', '), cliName)
+    : null;
+  if (maqRes) {
+    document.getElementById('f-modelo').value = maqRes.modeloStr;
+    document.getElementById('f-serie').value = maqRes.serieStr;
+    document.getElementById('f-eco').value = maqRes.ecoStr;
+  }
 };
 
 function agregarMaquinaChip(maquinaName) {
@@ -2093,9 +2059,36 @@ async function guardarTicket(e) {
           ordMod = true;
         }
       }
-      if (ticket.equipo && assocOrd.equipo !== ticket.equipo) {
-        assocOrd.equipo = ticket.equipo;
-        ordMod = true;
+      if (ticket.equipo) {
+        const maqRes = (typeof window.resolverMaquinariaCompleta === 'function')
+          ? window.resolverMaquinariaCompleta(ticket.equipo, ticket.cliente)
+          : null;
+        if (assocOrd.equipo !== ticket.equipo) {
+          assocOrd.equipo = ticket.equipo;
+          ordMod = true;
+        }
+        if (maqRes) {
+          if (maqRes.maquinariaId && assocOrd.maquinaria_id !== maqRes.maquinariaId) {
+            assocOrd.maquinaria_id = maqRes.maquinariaId;
+            ordMod = true;
+          }
+          if (maqRes.modeloStr && assocOrd.modelo !== maqRes.modeloStr) {
+            assocOrd.modelo = maqRes.modeloStr;
+            ordMod = true;
+          }
+          if (maqRes.serieStr && assocOrd.serie !== maqRes.serieStr) {
+            assocOrd.serie = maqRes.serieStr;
+            ordMod = true;
+          }
+          if (maqRes.marcaStr && assocOrd.marca !== maqRes.marcaStr) {
+            assocOrd.marca = maqRes.marcaStr;
+            ordMod = true;
+          }
+          if (maqRes.ecoStr && assocOrd.eco !== maqRes.ecoStr) {
+            assocOrd.eco = maqRes.ecoStr;
+            ordMod = true;
+          }
+        }
       }
       if (!assocOrd.soporte) {
         assocOrd.soporte = ticket.folio || ticket.id;
@@ -2128,66 +2121,16 @@ async function guardarTicket(e) {
         let maquinariaId = null;
 
         if (ticket.equipo) {
-          const MARCAS_RENDER = {'ETP':'ESSER TWIN PIPES','BCR':'BCR','PTZ':'PUTZMEISTER','SCH':'SCHWING','CIF':'CIFA','MTM':'MTM','MCN':'MCNELIUS','LON':'LONDON','CAS':'CASAGRANDE','OTM':'OTRAS MARCAS','CNF':'CONFORMS','TFB':'TEUFELBERGER','RBC':'REBEL CRUSHER','RBM':'RUBBLE MASTER','FIO':'FIORI','EVE':'EVERDIGM','POR':'PORTAFILL','SIM':'SIMEM','TUR':'TURBOSOL','MBC':'MB CUCHARAS','DOR':'DORNER','KNK':'KINGKONG','HYU':'HYUNDAI EVERDIGM','HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'};
-          
-          const matchMaquina = (m, name) => {
-            const cleanId = m.idInterno || m.id || '';
-            const isUUID = cleanId && cleanId.length > 30 && cleanId.includes('-');
-            const idDisplay = (cleanId && !isUUID) ? `[${cleanId}] ` : '';
-            const mFullName = MARCAS_RENDER[(m.marca || '').toUpperCase()] || m.marca || '';
-            const mName = `${idDisplay}${mFullName} ${m.modelo || ''} (SN: ${m.serie || ''})`.trim();
-            
-            return (
-              name === mName ||
-              name === cleanId ||
-              name === m.serie ||
-              name.includes(cleanId) ||
-              (m.serie && name.includes(m.serie))
-            );
-          };
-
-          const eqNames = ticket.equipo.split(', ');
-          const modelosArr = [];
-          const seriesArr = [];
-          const marcasArr = [];
-          const ecosArr = [];
-
-          eqNames.forEach(eqName => {
-            let maq = null;
-            clientesDb.forEach(c => {
-              if (c.maquinas) {
-                const found = c.maquinas.find(m => matchMaquina(m, eqName));
-                if (found) maq = found;
-              }
-            });
-            if (!maq) maq = maquinariaDb.find(m => matchMaquina(m, eqName));
-
-            if (maq) {
-              if (maq.modelo) modelosArr.push(maq.modelo);
-              if (maq.serie) seriesArr.push(maq.serie);
-              if (maq.marca) marcasArr.push(maq.marca);
-              if (maq.no_economico) ecosArr.push(maq.no_economico);
-              if (!maquinariaId) maquinariaId = maq.id || maq.idInterno || null;
-            } else {
-              if (eqName.includes('(SN: ')) {
-                const parts = eqName.split('(SN: ');
-                const s = parts[1].replace(')', '').trim();
-                let left = parts[0].trim();
-                if (left.startsWith('[') && left.includes(']')) {
-                  left = left.substring(left.indexOf(']') + 1).trim();
-                }
-                modelosArr.push(left);
-                seriesArr.push(s);
-              } else {
-                modelosArr.push(eqName);
-              }
-            }
-          });
-
-          modeloStr = [...new Set(modelosArr)].join(', ');
-          serieStr = [...new Set(seriesArr)].join(', ');
-          marcaStr = [...new Set(marcasArr)].join(', ');
-          ecoStr = [...new Set(ecosArr)].join(', ');
+          const maqRes = (typeof window.resolverMaquinariaCompleta === 'function')
+            ? window.resolverMaquinariaCompleta(ticket.equipo, ticket.cliente)
+            : null;
+          if (maqRes) {
+            modeloStr = maqRes.modeloStr;
+            serieStr = maqRes.serieStr;
+            marcaStr = maqRes.marcaStr;
+            ecoStr = maqRes.ecoStr;
+            maquinariaId = maqRes.maquinariaId;
+          }
         }
 
         let newFolio = generarFolioConsecutivo();
@@ -2309,8 +2252,32 @@ async function guardarTicket(e) {
     }
   }
 
-  // Asegurar generación automática de Guía de Envío SOLO si el ticket tiene pedido confirmado
-  if (typeof window.asegurarGuiaEnvioParaTicket === 'function') {
+  // Si el ticket se guarda como Rechazado/Cancelado, purgar cualquier guía pendiente asociada
+  if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(ticket)) {
+    const idsAEliminar = [];
+    if (Array.isArray(ticket.envios) && ticket.envios.length > 0) {
+      ticket.envios.forEach(e => { if (e && e.id) idsAEliminar.push(e.id); });
+      ticket.envios = [];
+    }
+    try {
+      const dbEnv = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+      const filteredDb = dbEnv.filter(e => {
+        const match = e && (e.ticketId === ticket.id || (ticket.folio && e.ticketFolio === ticket.folio));
+        if (match && e.id && !idsAEliminar.includes(e.id)) idsAEliminar.push(e.id);
+        return !match;
+      });
+      if (filteredDb.length !== dbEnv.length) {
+        localStorage.setItem('sapi_envios_db', JSON.stringify(filteredDb));
+      }
+    } catch(e) {}
+    if (idsAEliminar.length > 0 && window.deleteFromSupabase) {
+      idsAEliminar.forEach(envId => {
+        window.deleteFromSupabase('envios', envId).catch(() => {});
+      });
+    }
+    if (typeof window.renderEnvios === 'function') window.renderEnvios();
+  } else if (typeof window.asegurarGuiaEnvioParaTicket === 'function') {
+    // Asegurar generación automática de Guía de Envío SOLO si el ticket tiene pedido confirmado
     const isFieldService = (typeof window.esTicketDeServicioEnCampo === 'function') ? window.esTicketDeServicioEnCampo(ticket) : false;
     const isRefCat = !isFieldService && (String(ticket.categoria || '').toLowerCase().includes('refacci') || String(ticket.categoria || '').toLowerCase().includes('garant') || (ticket.folio && ticket.folio.endsWith('-A')));
     const hasParts = Array.isArray(ticket.refaccionesSeleccionadas) && ticket.refaccionesSeleccionadas.length > 0;

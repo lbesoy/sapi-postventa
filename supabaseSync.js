@@ -464,6 +464,7 @@ function ticketToRow(t) {
   if (t.destinoPiezas) prefix += `[U:${t.destinoPiezas}]\n`;
   if (t.destinoPrecio) prefix += `[Y:${t.destinoPrecio}]\n`;
   if (t.destinoPdfUrl) prefix += `[Z:${t.destinoPdfUrl}]\n`;
+  if (t.envioOmitido) prefix += `[N:1]\n`;
   if (t.envios && t.envios.length > 0) {
     prefix += `[S:${JSON.stringify(t.envios)}]\n`;
     const first = t.envios[0] || {};
@@ -742,6 +743,8 @@ function rowToTicket(t, idsWithPedido, idsWithCotizacion) {
         obj.fechaPedido = val;
       } else if (tag === 'E:') {
         obj.fechaEntrega = val;
+      } else if (tag === 'N:') {
+        obj.envioOmitido = (val === '1' || val === 'true');
       } else if (tag === 'S:') {
         try {
           if (!obj.envios || obj.envios.length === 0) obj.envios = JSON.parse(val);
@@ -757,13 +760,18 @@ function rowToTicket(t, idsWithPedido, idsWithCotizacion) {
   }
 
   // Fallback migration to shipments if legacy single shipment info exists but no envios
-  if ((!obj.envios || obj.envios.length === 0) && (obj.paqueteria || obj.guiaPedido || obj.fechaPedido || obj.fechaEntrega)) {
+  if (!obj.envioOmitido && (!obj.envios || obj.envios.length === 0) && (obj.paqueteria || obj.guiaPedido || obj.fechaPedido || obj.fechaEntrega)) {
     obj.envios = [{
-      id: Math.random().toString(36).substring(2, 9),
-      paqueteria: obj.paqueteria || '',
+      id: `env-${obj.id || 'tkt'}`,
+      ticketId: obj.id,
+      ticketFolio: obj.folio || obj.id,
+      cliente: obj.cliente || '',
+      sitio: obj.sitio || '',
+      paqueteria: obj.paqueteria || 'Por Definir',
       guiaPedido: obj.guiaPedido || '',
       fechaPedido: obj.fechaPedido || '',
       fechaEntrega: obj.fechaEntrega || '',
+      estatus: obj.guiaPedido ? 'En Tránsito' : 'En Preparación',
       parts: (obj.refaccionesSeleccionadas || []).map(p => ({
         clave: p.clave || p.codigo || '',
         descripcion: p.descripcion || p.nombre || ''
@@ -874,7 +882,21 @@ function ordenToRow(o) {
 
   // Buscar maquinaria_id en localStorage
   let maquinariaId = o.maquinaria_id || null;
-  if (!maquinariaId) {
+  const matchEqId = String(o.equipo || '').match(/\[([A-Za-z0-9_-]+)\]/);
+  if (matchEqId) {
+    const eqBracketId = matchEqId[1].trim();
+    try {
+      const maquinas = JSON.parse(localStorage.getItem('sapi_maquinaria_db') || '[]');
+      const match = maquinas.find(m => m && (m.id === eqBracketId || m.idInterno === eqBracketId));
+      if (match) {
+        maquinariaId = match.id || eqBracketId;
+      } else {
+        maquinariaId = eqBracketId;
+      }
+    } catch (e) {
+      maquinariaId = eqBracketId;
+    }
+  } else if (!maquinariaId) {
     try {
       const maquinas = JSON.parse(localStorage.getItem('sapi_maquinaria_db') || '[]');
       const match = maquinas.find(m => 
@@ -992,10 +1014,14 @@ function rowToOrden(o) {
   let marca = extraData.marca || null;
   let eco = extraData.eco || null;
 
-  if (o.maquinaria_id) {
+  const matchEqId = String(extraData.equipo || o.equipo || '').match(/\[([A-Za-z0-9_-]+)\]/);
+  const eqBracketId = matchEqId ? matchEqId[1].trim() : null;
+  const targetMaqId = eqBracketId || o.maquinaria_id;
+
+  if (targetMaqId) {
     try {
       const maquinas = JSON.parse(localStorage.getItem('sapi_maquinaria_db') || '[]');
-      const match = maquinas.find(m => m.id === o.maquinaria_id);
+      const match = maquinas.find(m => m && (m.id === targetMaqId || m.idInterno === targetMaqId));
       if (match) {
         modelo = match.modelo || modelo;
         serie = match.serie || serie;
@@ -1029,7 +1055,7 @@ function rowToOrden(o) {
     tipo: o.tipo, estado: o.estado, fecha: o.fecha,
     fechaInicio: o.fecha_inicio, fechaFin: o.fecha_fin,
     duracion: o.duracion_minutos,
-    maquinaria_id: o.maquinaria_id || null,
+    maquinaria_id: targetMaqId || o.maquinaria_id || null,
     evidenciaBase64: o.evidencia_url || o.evidencia_base_64 || o.evidencia_base64 || null,
     evidencias: evidenciasObj,
     bitacora: [],
@@ -1640,6 +1666,8 @@ function envioToRow(e) {
 
   return {
     id: e.id,
+    folio: e.folio || null,
+    es_prueba: !!(e.esPrueba || e.es_prueba || (typeof isTestData === 'function' && isTestData(e))),
     ticket_id: ticketId,
     cliente: clienteId,
     sitio: sitioId,
@@ -1650,7 +1678,7 @@ function envioToRow(e) {
     fecha_entrega: e.fechaEntrega || e.fecha_entrega || null,
     fecha_llegada: e.fechaLlegada || e.fecha_llegada || null,
     llego: !!e.llego,
-    estatus: e.estatus || (e.llego ? 'Entregado' : 'En Tránsito'),
+    estatus: e.estatus || (e.llego ? 'Entregado' : ((e.guiaPedido || e.guia_pedido) ? 'En Tránsito' : 'En Preparación')),
     parts: e.parts || [],
     pdf_guia: e.pdfGuia || e.pdf_guia || null,
     notas: e.notas || null
@@ -1688,12 +1716,14 @@ function rowToEnvio(r) {
 
   return {
     id: r.id,
+    folio: r.folio || '',
+    esPrueba: !!(r.es_prueba || (typeof isTestData === 'function' && isTestData(r))),
     _synced: true,
     ticketId: r.ticket_id || '',
-    ticketFolio: ticketFolio || (r.ticket_id ? `TKT-${r.ticket_id}` : 'Directo'),
+    ticketFolio: ticketFolio || (r.ticket_id ? (String(r.ticket_id).startsWith('TKT-') ? r.ticket_id : `TKT-${r.ticket_id}`) : 'Directo'),
     cliente: clienteNombre || 'Sin cliente',
     sitio: sitioNombre || 'General',
-    paqueteria: r.paqueteria || 'DHL',
+    paqueteria: r.paqueteria || 'Por Definir',
     guiaPedido: r.guia_pedido || '',
     urlRastreo: r.url_rastreo || '',
     fechaEnvio: r.fecha_envio || '',
@@ -1701,7 +1731,7 @@ function rowToEnvio(r) {
     fechaEntrega: r.fecha_entrega || '',
     fechaLlegada: r.fecha_llegada || '',
     llego: !!r.llego,
-    estatus: r.estatus || (r.llego ? 'Entregado' : 'En Tránsito'),
+    estatus: r.estatus || (r.llego ? 'Entregado' : (r.guia_pedido ? 'En Tránsito' : 'En Preparación')),
     parts: r.parts || [],
     pdfGuia: r.pdf_guia || '',
     notas: r.notas || ''
@@ -2252,6 +2282,16 @@ async function _executePushToSupabase(tabla, item, options = {}) {
       const keyVal = row.folio || row.id;
       const resUpdate = await sb.from(tabla).update(row).eq(keyCol, keyVal);
       error = resUpdate.error;
+    }
+
+    // Si la columna folio o es_prueba aún no existe en Supabase envios (antes de correr la migración 0053), reintentar sin las columnas nuevas
+    if (error && tabla === 'envios' && (error.code === '42703' || (error.message && (error.message.includes('column') || error.message.includes('folio') || error.message.includes('es_prueba'))))) {
+      console.warn(`[Direct Push] Error de esquema en tabla envios (${error.message}). Reintentando sin folio / es_prueba...`);
+      const rowFallback = { ...row };
+      delete rowFallback.folio;
+      delete rowFallback.es_prueba;
+      const resFallbackEnv = await sb.from(tabla).upsert(rowFallback);
+      error = resFallbackEnv.error;
     }
 
     if (error) {
@@ -5693,7 +5733,7 @@ window.cargarDatosDeSupabase = function() {
           envErr = err;
         }
         if (enviosDb && !envErr) {
-          const mapped = enviosDb.map(rowToEnvio);
+          const mapped = enviosDb.filter(r => r && r.ticket_id).map(rowToEnvio);
           localStorage.setItem('sapi_envios_db', JSON.stringify(mapped));
           if (typeof window.sapiEnviosDb !== 'undefined') {
             window.sapiEnviosDb = mapped;

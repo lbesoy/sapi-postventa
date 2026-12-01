@@ -85,6 +85,9 @@ function isTestData(item) {
         upper.includes('TKT-PRUEBA') || 
         upper.includes('REN-PRUEBA') || 
         upper.includes('SP-PRUEBA') || 
+        upper.includes('SNP-PRUEBA') || 
+        upper.startsWith('ENV-PRUEBA') ||
+        upper.includes('ENV-PRUEBA') || 
         upper.includes('LEV-PRUEBA') ||
         upper.startsWith('TEST-') ||
         upper.startsWith('PRUEBA-') ||
@@ -98,7 +101,7 @@ function isTestData(item) {
   }
 
   const folioUpper = String(item.folio || '').trim().toUpperCase();
-  if (/^TKT-OS00\d+/i.test(folioUpper) || /^OS-PRUEBA/i.test(folioUpper) || /^TKT-PRUEBA/i.test(folioUpper) || /^REN-PRUEBA/i.test(folioUpper) || /^SP-PRUEBA/i.test(folioUpper)) {
+  if (/^TKT-OS00\d+/i.test(folioUpper) || /^OS-PRUEBA/i.test(folioUpper) || /^TKT-PRUEBA/i.test(folioUpper) || /^REN-PRUEBA/i.test(folioUpper) || /^SP-PRUEBA/i.test(folioUpper) || /^SNP-PRUEBA/i.test(folioUpper) || /^ENV-PRUEBA/i.test(folioUpper)) {
     return true;
   }
 

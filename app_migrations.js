@@ -99,8 +99,8 @@ async function generarTicketsRefaccionesFaltantes() {
       asunto: `Refacciones para ${baseFolio}`,
       cliente: o.cliente,
       sitio: o.ubicacion || o.ubicacion_sitio || '',
-      solicitante: o.creadoPor || o.tecnico || 'Sistema',
-      creadoPor: o.creadoPor || o.tecnico || 'Sistema',
+      solicitante: (typeof window !== 'undefined' && typeof window.sanitizarUsuarioUnico === 'function' ? window.sanitizarUsuarioUnico(o.creadoPor || o.tecnico) : (o.creadoPor || o.tecnico)) || 'Sistema',
+      creadoPor: (typeof window !== 'undefined' && typeof window.sanitizarUsuarioUnico === 'function' ? window.sanitizarUsuarioUnico(o.creadoPor || o.tecnico) : (o.creadoPor || o.tecnico)) || 'Sistema',
       area: ticketPadre ? (ticketPadre.area || 'Operaciones') : 'Operaciones',
       categoria: 'Refacción',
       prioridad: ticketPadre ? (ticketPadre.prioridad || 'Media') : 'Media',
@@ -150,69 +150,39 @@ async function generarTicketsRefaccionesFaltantes() {
 function migrarOrdenesExistentesMaquinaria() {
   console.log('[App] Ejecutando migración de maquinaria en órdenes existentes...');
   let modificados = 0;
-  
-  const MARCAS_RENDER = {'ETP':'ESSER TWIN PIPES','BCR':'BCR','PTZ':'PUTZMEISTER','SCH':'SCHWING','CIF':'CIFA','MTM':'MTM','MCN':'MCNELIUS','LON':'LONDON','CAS':'CASAGRANDE','OTM':'OTRAS MARCAS','CNF':'CONFORMS','TFB':'TEUFELBERGER','RBC':'REBEL CRUSHER','RBM':'RUBBLE MASTER','FIO':'FIORI','EVE':'EVERDIGM','POR':'PORTAFILL','SIM':'SIMEM','TUR':'TURBOSOL','MBC':'MB CUCHARAS','DOR':'DORNER','KNK':'KINGKONG','HYU':'HYUNDAI EVERDIGM','HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'};
+
+  const resolver = (typeof window !== 'undefined' && window.resolverMaquinariaCompleta) ? window.resolverMaquinariaCompleta : (typeof resolverMaquinariaCompleta === 'function' ? resolverMaquinariaCompleta : null);
 
   ordenes.forEach(o => {
-    if (!o.soporte) return;
-    if (o.maquinaria_id && o.modelo && o.serie && o.marca && o.eco && o.equipo) return;
-    
-    const t = tickets.find(x => x.id === o.soporte);
-    if (!t || !t.equipo) return;
-    
-    const prevModelo = o.modelo;
-    const prevSerie = o.serie;
-    const prevMarca = o.marca;
-    const prevEco = o.eco;
-    const prevMaqId = o.maquinaria_id;
-    const prevEquipo = o.equipo;
+    let targetEquipo = '';
+    let targetCliente = o.cliente || '';
 
-    const matchMaquina = (m) => {
-      const cleanId = m.idInterno || m.id || '';
-      if (!cleanId) return false;
-      const isUUID = cleanId && cleanId.length > 30 && cleanId.includes('-');
-      const idDisplay = (cleanId && !isUUID) ? `[${cleanId}] ` : '';
-      const mFullName = MARCAS_RENDER[(m.marca || '').toUpperCase()] || m.marca || '';
-      const mName = `${idDisplay}${mFullName} ${m.modelo || ''} (SN: ${m.serie || ''})`.trim();
-      
-      const equipoString = t.equipo || '';
-      const names = equipoString.split(',').map(n => n.trim()).filter(Boolean);
-      
-      return names.some(name => {
-        return (
-          name === mName ||
-          name === cleanId ||
-          name === m.serie ||
-          name.includes(`[${cleanId}]`) ||
-          (m.serie && name.includes(`(SN: ${m.serie})`))
-        );
-      });
-    };
+    const t = (o.soporte || o.ticket_id || o.ticket_folio)
+      ? tickets.find(x => x && (x.id === o.soporte || x.folio === o.soporte || (o.ticket_id && x.id === o.ticket_id) || (o.ticket_folio && x.folio === o.ticket_folio)))
+      : null;
 
-    let maq = null;
-    clientesDb.forEach(c => {
-      if (c.maquinas) {
-        const found = c.maquinas.find(matchMaquina);
-        if (found) maq = found;
-      }
-    });
-    if (!maq) maq = maquinariaDb.find(matchMaquina);
+    if (t && t.equipo) {
+      targetEquipo = t.equipo;
+      if (t.cliente) targetCliente = t.cliente;
+    } else if (o.equipo) {
+      targetEquipo = o.equipo;
+    }
 
-    let modeloStr = o.modelo || '';
-    let serieStr = o.serie || '';
-    let marcaStr = o.marca || '';
-    let ecoStr = o.eco || '';
-    let maquinariaId = o.maquinaria_id || null;
+    if (!targetEquipo) return;
 
-    if (maq) {
-      modeloStr = maq.modelo || modeloStr;
-      serieStr = maq.serie || serieStr;
-      marcaStr = maq.marca || marcaStr;
-      ecoStr = maq.no_economico || ecoStr;
-      maquinariaId = maq.id || maq.idInterno || maquinariaId;
-    } else {
-      if (t.equipo.includes('(SN: ')) {
-        const parts = t.equipo.split('(SN: ');
+    const matchEqTarget = String(targetEquipo || '').match(/\[([A-Za-z0-9_-]+)\]/);
+    const bracketTargetId = matchEqTarget ? matchEqTarget[1].trim() : '';
+
+    let res = resolver ? resolver(targetEquipo, targetCliente) : null;
+    let modeloStr = res?.modeloStr || o.modelo || '';
+    let serieStr = res?.serieStr || o.serie || '';
+    let marcaStr = res?.marcaStr || o.marca || '';
+    let ecoStr = res?.ecoStr || o.eco || '';
+    let maquinariaId = res?.maquinariaId || bracketTargetId || o.maquinaria_id || null;
+
+    if (!res) {
+      if (targetEquipo.includes('(SN: ')) {
+        const parts = targetEquipo.split('(SN: ');
         serieStr = serieStr || parts[1].replace(')', '').trim();
         let left = parts[0].trim();
         if (left.startsWith('[') && left.includes(']')) {
@@ -220,26 +190,43 @@ function migrarOrdenesExistentesMaquinaria() {
         }
         modeloStr = modeloStr || left;
       } else {
-        modeloStr = modeloStr || t.equipo;
+        modeloStr = modeloStr || targetEquipo;
       }
     }
 
-    if (
-      modeloStr !== prevModelo ||
-      serieStr !== prevSerie ||
-      marcaStr !== prevMarca ||
-      ecoStr !== prevEco ||
-      maquinariaId !== prevMaqId ||
-      !o.equipo
-    ) {
-      o.modelo = modeloStr;
-      o.serie = serieStr;
-      o.marca = marcaStr;
-      o.eco = ecoStr;
-      o.maquinaria_id = maquinariaId;
-      o.equipo = t.equipo;
-      
+    const matchEqOrd = String(o.equipo || '').match(/\[([A-Za-z0-9_-]+)\]/);
+    const idOrd = matchEqOrd ? matchEqOrd[1].toUpperCase() : '';
+    const idRes = maquinariaId ? String(maquinariaId).toUpperCase() : '';
+
+    let needsUpdate = false;
+    if (o.equipo !== targetEquipo) needsUpdate = true;
+    if (idRes && idOrd && idRes !== idOrd) needsUpdate = true;
+    if (idRes && o.maquinaria_id && String(o.maquinaria_id).toUpperCase() !== idRes) needsUpdate = true;
+    if (modeloStr && o.modelo && o.modelo.trim() !== modeloStr.trim()) needsUpdate = true;
+    if (!o.modelo && modeloStr) needsUpdate = true;
+    if (!o.serie && serieStr) needsUpdate = true;
+    if (!o.marca && marcaStr) needsUpdate = true;
+
+    if (needsUpdate) {
+      o.equipo = targetEquipo;
+      if (maquinariaId) o.maquinaria_id = maquinariaId;
+      if (modeloStr) o.modelo = modeloStr;
+      if (serieStr) o.serie = serieStr;
+      if (marcaStr) o.marca = marcaStr;
+      if (ecoStr) o.eco = ecoStr;
       modificados++;
+
+      if (typeof window !== 'undefined' && window.pushToSupabase) {
+        window.pushToSupabase('ordenes', {
+          id: o.id,
+          equipo: o.equipo,
+          maquinaria_id: o.maquinaria_id,
+          modelo: o.modelo,
+          serie: o.serie,
+          marca: o.marca,
+          eco: o.eco
+        });
+      }
     }
   });
 
@@ -533,15 +520,18 @@ function repararCreadoresTicketsFaltantes() {
     let repairedCount = 0;
     const ticketsToPush = [];
 
+    const uuidDetectRe = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
     ticketsList.forEach(t => {
       if (!t) return;
-      const tieneCreador = t.creadoPor && String(t.creadoPor).trim() !== '' && t.creadoPor !== '—' && t.creadoPor !== 'null';
-      if (!tieneCreador) {
+      const curCreador = String(t.creadoPor || '').trim();
+      const tieneCreador = curCreador !== '' && curCreador !== '—' && curCreador !== 'null';
+      const creadorSucio = tieneCreador && (curCreador.includes(',') || uuidDetectRe.test(curCreador));
+      if (!tieneCreador || creadorSucio) {
         const resCreador = (typeof window !== 'undefined' && typeof window.resolverCreadorTicket === 'function')
           ? window.resolverCreadorTicket(t)
           : ((typeof resolverCreadorTicket === 'function') ? resolverCreadorTicket(t) : (t.creado_por || null));
 
-        if (resCreador && String(resCreador).trim()) {
+        if (resCreador && String(resCreador).trim() && String(resCreador).trim() !== curCreador) {
           t.creadoPor = String(resCreador).trim();
           repairedCount++;
           if (t.id) {

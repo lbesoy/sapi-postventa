@@ -92,9 +92,398 @@ window.obtenerUrlRastreoPaqueteria = function(paqueteria, guia) {
   return '';
 };
 
+// Generador del siguiente folio serializado para envíos: ENV-YYXXX (o ENV-PRUEBA-YYXXX en sandbox)
+window.generarSiguienteFolioEnvio = function(fechaEnvio) {
+  let yearStr = '';
+  if (fechaEnvio) {
+    try {
+      const d = new Date(fechaEnvio);
+      if (!isNaN(d.getTime())) {
+        yearStr = d.getFullYear().toString().slice(-2);
+      }
+    } catch(e) {}
+  }
+  if (!yearStr) {
+    yearStr = new Date().getFullYear().toString().slice(-2);
+  }
+
+  const isTest = (typeof isTestModeActive === 'function' && isTestModeActive()) || (typeof window !== 'undefined' && typeof window.isTestModeActive === 'function' && window.isTestModeActive());
+  const prefix = isTest ? `ENV-PRUEBA-${yearStr}` : `ENV-${yearStr}`;
+  const foliosExistentes = new Set();
+  
+  if (typeof window !== 'undefined' && typeof window.obtenerTodosLosEnvios === 'function') {
+    try {
+      const todos = window.obtenerTodosLosEnvios(true);
+      todos.forEach(e => { if (e && e.folio) foliosExistentes.add(String(e.folio).trim()); });
+    } catch(e) {}
+  }
+  try {
+    const dbEnv = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+    dbEnv.forEach(e => { if (e && e.folio) foliosExistentes.add(String(e.folio).trim()); });
+  } catch(e) {}
+  if (typeof tickets !== 'undefined' && Array.isArray(tickets)) {
+    tickets.forEach(t => {
+      if (Array.isArray(t.envios)) {
+        t.envios.forEach(e => { if (e && e.folio) foliosExistentes.add(String(e.folio).trim()); });
+      }
+    });
+  }
+
+  let maxConsecutivo = 0;
+  foliosExistentes.forEach(f => {
+    if (f.startsWith(prefix)) {
+      const numStr = f.substring(prefix.length);
+      const num = parseInt(numStr, 10);
+      if (!isNaN(num) && num > maxConsecutivo) {
+        maxConsecutivo = num;
+      }
+    }
+  });
+
+  return `${prefix}${(maxConsecutivo + 1).toString().padStart(3, '0')}`;
+};
+
+// Migración y foliado retroactivo cronológico para envíos existentes sin folio
+window.migrarFoliosEnviosExistentes = function() {
+  const currentYearStr = new Date().getFullYear().toString().slice(-2);
+  const isTest = (typeof isTestModeActive === 'function' && isTestModeActive()) || (typeof window !== 'undefined' && typeof window.isTestModeActive === 'function' && window.isTestModeActive());
+  const prefixBase = isTest ? 'ENV-PRUEBA-' : 'ENV-';
+  const folioPattern = isTest ? /^ENV-PRUEBA-\d{5,}$/ : /^ENV-\d{5,}$/;
+
+  let tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets : [];
+  if (tkts.length === 0 && typeof safeGetJSON === 'function') {
+    tkts = safeGetJSON('sapi_tickets', []);
+  }
+
+  let dbEnvios = [];
+  try {
+    dbEnvios = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+  } catch(e) {
+    dbEnvios = [];
+  }
+
+  const esTktPrueba = (t) => {
+    if (!t) return false;
+    if (typeof isTestData === 'function' && isTestData(t)) return true;
+    const f = String(t.folio || t.ticketFolio || '').toUpperCase();
+    return f.includes('PRUEBA') || !!t.esPrueba || !!t.es_prueba;
+  };
+
+  // Identificar tickets rechazados/cancelados para purgar sus envíos automáticamente
+  const rejectedTicketKeys = new Set();
+  tkts.forEach(t => {
+    if (t && typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(t)) {
+      if (t.id) rejectedTicketKeys.add(String(t.id).trim());
+      if (t.folio) rejectedTicketKeys.add(String(t.folio).trim());
+      if (Array.isArray(t.envios) && t.envios.length > 0) {
+        t.envios = [];
+      }
+    }
+  });
+
+  // 1. Identificar envíos reales en dbEnvios y tkts para evitar duplicados fantasma (auto- y legacy-)
+  const realEnviosByTicket = new Set();
+  dbEnvios.forEach(e => {
+    if (e && e.id && !e.id.startsWith('auto-') && !e.id.startsWith('legacy-')) {
+      if (e.ticketId) realEnviosByTicket.add(String(e.ticketId).trim());
+      if (e.ticketFolio) realEnviosByTicket.add(String(e.ticketFolio).trim());
+    }
+  });
+  tkts.forEach(t => {
+    if (Array.isArray(t.envios)) {
+      t.envios.forEach(e => {
+        if (e && e.id && !e.id.startsWith('auto-') && !e.id.startsWith('legacy-')) {
+          if (e.ticketId) realEnviosByTicket.add(String(e.ticketId).trim());
+          if (e.ticketFolio) realEnviosByTicket.add(String(e.ticketFolio).trim());
+        }
+      });
+    }
+  });
+
+  // Limpiar envíos auto- / legacy-, huérfanos, de tickets rechazados o dummies duplicados
+  const seenDummyPerTicket = new Set();
+  dbEnvios = dbEnvios.filter(e => {
+    if (!e || !e.id) return false;
+    if (!e.ticketId && e.ticketFolio === 'Directo') return false;
+    const tIdStr = String(e.ticketId || '').trim();
+    const tFolioStr = String(e.ticketFolio || '').trim();
+    if ((tIdStr && rejectedTicketKeys.has(tIdStr)) || (tFolioStr && rejectedTicketKeys.has(tFolioStr))) {
+      return false;
+    }
+    if (e.id.startsWith('auto-') || e.id.startsWith('legacy-')) {
+      const hasReal = (tIdStr && realEnviosByTicket.has(tIdStr)) || 
+                      (tFolioStr && realEnviosByTicket.has(tFolioStr));
+      if (hasReal) return false;
+    }
+    // Deduplicar múltiples envíos dummy sin guía para el mismo ticket
+    const tieneGuia = String(e.guiaPedido || '').trim().length > 0;
+    const paq = String(e.paqueteria || '').trim().toLowerCase();
+    const esDummy = !tieneGuia && !e.llego && (!paq || paq === 'por definir' || paq === 'sin definir');
+    if (esDummy && (tIdStr || tFolioStr)) {
+      const k = tIdStr || tFolioStr;
+      if (seenDummyPerTicket.has(k)) return false;
+      seenDummyPerTicket.add(k);
+    }
+    return true;
+  });
+
+  tkts.forEach(t => {
+    if (Array.isArray(t.envios)) {
+      const tId = String(t.id || '').trim();
+      const tFolio = String(t.folio || '').trim();
+      let seenDummyInTkt = false;
+      t.envios = t.envios.filter(e => {
+        if (!e || !e.id) return false;
+        if (e.id.startsWith('auto-') || e.id.startsWith('legacy-')) {
+          const hasReal = (e.ticketId && realEnviosByTicket.has(String(e.ticketId).trim())) || 
+                          (e.ticketFolio && realEnviosByTicket.has(String(e.ticketFolio).trim())) ||
+                          (tId && realEnviosByTicket.has(tId)) ||
+                          (tFolio && realEnviosByTicket.has(tFolio));
+          if (hasReal) return false;
+        }
+        const tieneGuia = String(e.guiaPedido || '').trim().length > 0;
+        const paq = String(e.paqueteria || '').trim().toLowerCase();
+        const esDummy = !tieneGuia && !e.llego && (!paq || paq === 'por definir' || paq === 'sin definir');
+        if (esDummy) {
+          if (seenDummyInTkt) return false;
+          seenDummyInTkt = true;
+        }
+        return true;
+      });
+    }
+  });
+
+  // 2. Indexar envíos y sincronizar tickets con dbEnvios
+  const enviosMap = new Map();
+  dbEnvios.forEach(e => {
+    if (e && e.id) enviosMap.set(e.id, e);
+  });
+
+  // Vincular envíos existentes en dbEnvios hacia los tickets correspondientes si t.envios está vacío
+  tkts.forEach(t => {
+    if (!t) return;
+    if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(t)) {
+      t.envios = [];
+      return;
+    }
+
+    const tEsPrueba = esTktPrueba(t);
+    // Respetar aislamiento estricto Sandbox vs Producción
+    if (tEsPrueba !== isTest) return;
+
+    const tId = String(t.id || '').trim();
+    const tFolio = String(t.folio || '').trim();
+
+    if (!Array.isArray(t.envios) || t.envios.length === 0) {
+      const enviosDelTicket = dbEnvios.filter(dbe => 
+        (tId && String(dbe.ticketId || '').trim() === tId) ||
+        (tFolio && String(dbe.ticketFolio || '').trim() === tFolio)
+      );
+      if (enviosDelTicket.length > 0) {
+        t.envios = enviosDelTicket;
+      }
+    }
+
+    // Si el ticket califica para envío pero NO tiene ninguno ni en t.envios ni en dbEnvios
+    const califica = typeof window.ticketTienePedidoOEnvioValido === 'function' 
+      ? window.ticketTienePedidoOEnvioValido(t)
+      : true;
+
+    if (califica && (!Array.isArray(t.envios) || t.envios.length === 0)) {
+      const parts = Array.isArray(t.refaccionesSeleccionadas) ? t.refaccionesSeleccionadas : [];
+      const deterministicId = tId ? `env-init-${tId}` : `env-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
+      const nuevoEnvio = {
+        id: deterministicId,
+        folio: '', // Se asignará abajo en orden cronológico
+        esPrueba: isTest,
+        ticketId: t.id,
+        ticketFolio: t.folio || t.id,
+        ticketAsunto: t.asunto || '',
+        cliente: t.cliente || 'Sin cliente',
+        sitio: t.sitio || 'General',
+        paqueteria: t.paqueteria || 'Por Definir',
+        guiaPedido: t.guiaPedido || '',
+        urlRastreo: typeof window.obtenerUrlRastreoPaqueteria === 'function' ? window.obtenerUrlRastreoPaqueteria(t.paqueteria, t.guiaPedido) : '',
+        fechaEnvio: t.fechaPedido || (t.fechaCreacion ? t.fechaCreacion.split('T')[0] : (t.fecha ? t.fecha.split('T')[0] : '')),
+        fechaPedido: t.fechaPedido || (t.fechaCreacion ? t.fechaCreacion.split('T')[0] : (t.fecha ? t.fecha.split('T')[0] : '')),
+        fechaEntrega: t.fechaEntrega || '',
+        fechaLlegada: '',
+        llego: false,
+        estatus: 'En Preparación',
+        parts: parts.map(p => ({
+          clave: p.clave || p.codigo || '',
+          descripcion: p.descripcion || p.nombre || '',
+          cantidad: p.cantidad || 1
+        })),
+        pdfGuia: t.pdfGuia || '',
+        notas: 'Guía inicial de refacciones'
+      };
+      t.envios = [nuevoEnvio];
+      if (!enviosMap.has(nuevoEnvio.id)) {
+        dbEnvios.unshift(nuevoEnvio);
+        enviosMap.set(nuevoEnvio.id, nuevoEnvio);
+      }
+    }
+
+    if (Array.isArray(t.envios)) {
+      t.envios.forEach(e => {
+        if (e && e.id) {
+          // Garantizar metadatos del ticket padre para nunca subir envíos huérfanos sin ticketId
+          if (!e.ticketId && t.id) e.ticketId = t.id;
+          if (!e.ticketFolio && (t.folio || t.id)) e.ticketFolio = t.folio || t.id;
+          if ((!e.cliente || e.cliente === 'Sin cliente') && t.cliente) e.cliente = t.cliente;
+          if ((!e.sitio || e.sitio === 'General') && t.sitio) e.sitio = t.sitio;
+          if (tEsPrueba) e.esPrueba = true;
+
+          if (!enviosMap.has(e.id)) {
+            enviosMap.set(e.id, e);
+            if (!dbEnvios.some(x => x.id === e.id)) {
+              dbEnvios.push(e);
+            }
+          } else {
+            const existing = enviosMap.get(e.id);
+            if (!existing.folio && e.folio) existing.folio = e.folio;
+            if (!e.folio && existing.folio) e.folio = existing.folio;
+            if (!existing.ticketId && e.ticketId) existing.ticketId = e.ticketId;
+            if (!existing.ticketFolio && e.ticketFolio) existing.ticketFolio = e.ticketFolio;
+          }
+        }
+      });
+    }
+  });
+
+  const allEnviosList = Array.from(enviosMap.values());
+  const sinFolio = allEnviosList.filter(e => {
+    if (esTktPrueba(e) !== isTest) return false;
+    return !e.folio || !folioPattern.test(String(e.folio).trim());
+  });
+
+  if (sinFolio.length === 0) {
+    try {
+      localStorage.setItem('sapi_envios_db', JSON.stringify(dbEnvios));
+      if (typeof safeSetJSON === 'function') {
+        safeSetJSON('sapi_tickets', tkts);
+      } else if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('sapi_tickets', JSON.stringify(tkts));
+      }
+    } catch(e) {}
+    return false;
+  }
+
+  // 3. Calcular máximo consecutivo ya asignado por año
+  const maxUsadosPorAnio = {};
+  allEnviosList.forEach(e => {
+    const fStr = String(e.folio || '').trim();
+    if (fStr && folioPattern.test(fStr)) {
+      const y = fStr.substring(prefixBase.length, prefixBase.length + 2);
+      const num = parseInt(fStr.substring(prefixBase.length + 2), 10);
+      if (!isNaN(num)) {
+        maxUsadosPorAnio[y] = Math.max(maxUsadosPorAnio[y] || 0, num);
+      }
+    }
+  });
+
+  // 4. Ordenar envíos sin folio cronológicamente
+  sinFolio.sort((a, b) => {
+    const fA = a.fechaEnvio || a.fechaPedido || a.created_at || (a.id && a.id.startsWith('env-') ? a.id.split('-')[1] : '') || '';
+    const fB = b.fechaEnvio || b.fechaPedido || b.created_at || (b.id && b.id.startsWith('env-') ? b.id.split('-')[1] : '') || '';
+    return String(fA).localeCompare(String(fB));
+  });
+
+  // 5. Asignar folios consecutivos
+  let modificados = 0;
+  sinFolio.forEach(e => {
+    let yearStr = '';
+    const fStr = e.fechaEnvio || e.fechaPedido || '';
+    if (fStr) {
+      try {
+        const d = new Date(fStr);
+        if (!isNaN(d.getTime())) yearStr = d.getFullYear().toString().slice(-2);
+      } catch(err) {}
+    }
+    if (!yearStr) yearStr = currentYearStr;
+
+    maxUsadosPorAnio[yearStr] = (maxUsadosPorAnio[yearStr] || 0) + 1;
+    const consecutivo = maxUsadosPorAnio[yearStr];
+    e.folio = `${prefixBase}${yearStr}${consecutivo.toString().padStart(3, '0')}`;
+    if (isTest) e.esPrueba = true;
+    modificados++;
+  });
+
+  // 6. Reflejar folios en dbEnvios y en los tickets
+  if (modificados > 0 || realEnviosByTicket.size > 0) {
+    dbEnvios.forEach(dbe => {
+      const match = enviosMap.get(dbe.id);
+      if (match && match.folio) dbe.folio = match.folio;
+    });
+
+    tkts.forEach(t => {
+      if (Array.isArray(t.envios)) {
+        t.envios.forEach(te => {
+          const match = enviosMap.get(te.id);
+          if (match && match.folio) te.folio = match.folio;
+        });
+      }
+    });
+
+    try {
+      localStorage.setItem('sapi_envios_db', JSON.stringify(dbEnvios));
+      if (typeof safeSetJSON === 'function') {
+        safeSetJSON('sapi_tickets', tkts);
+      } else if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('sapi_tickets', JSON.stringify(tkts));
+      }
+    } catch(e) {}
+
+    if (window.pushToSupabase) {
+      allEnviosList.forEach(e => {
+        if (e && e.ticketId) {
+          window.pushToSupabase('envios', e, { silent: true }).catch(() => {});
+        }
+      });
+    }
+
+    console.log(`[Envios Migración] Se asignaron folios a ${modificados} envío(s) existentes.`);
+    return true;
+  }
+
+  return false;
+};
+
+// Comprueba si un ticket fue rechazado o cancelado (nunca debe generar ni mostrar órdenes de envío)
+window.esTicketRechazado = function(ticket) {
+  if (!ticket) return false;
+  const estado = String(ticket.estado || '').toLowerCase().trim();
+  const cotAceptada = String(ticket.cotAceptada || ticket.cot_aceptada || '').toLowerCase().trim();
+  const motivoRechazo = String(ticket.motivoRechazo || ticket.motivo_rechazo || '').trim();
+  const pedSAP = String(ticket.pedidoSAP || ticket.pedido_sap || '').trim();
+  const tienePedidoSAP = pedSAP && pedSAP !== '-' && pedSAP.toLowerCase() !== 'sin pedido' && pedSAP.toLowerCase() !== 's/n';
+
+  if (estado === 'rechazado' || estado === 'cancelado' || estado.includes('rechazad') || estado.includes('cancelad')) {
+    return true;
+  }
+  if (cotAceptada === 'no' || cotAceptada === 'rechazada' || cotAceptada === 'rechazado') {
+    return true;
+  }
+  if (motivoRechazo.length > 0 && !tienePedidoSAP) {
+    return true;
+  }
+  return false;
+};
+
 // Comprueba si un ticket cuenta con piezas reales por despachar y un pedido formal o guía explícita
 window.ticketTienePedidoOEnvioValido = function(ticket) {
   if (!ticket) return false;
+
+  // REGLA ABSOLUTA: Tickets rechazados o cancelados NUNCA generan ni muestran órdenes de envío
+  if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(ticket)) {
+    return false;
+  }
+
+  // Si el usuario eliminó manualmente la guía del ticket, no regenerarla automáticamente
+  if (ticket.envioOmitido && (!Array.isArray(ticket.envios) || ticket.envios.length === 0)) {
+    return false;
+  }
 
   const cat = String(ticket.categoria || '').toLowerCase();
   const hasDirectParts = Array.isArray(ticket.refaccionesSeleccionadas) && ticket.refaccionesSeleccionadas.length > 0;
@@ -149,25 +538,17 @@ window.ticketTienePedidoOEnvioValido = function(ticket) {
   });
 
   const estado = String(ticket.estado || '').toLowerCase().trim();
-  const esCotizacion = estado === 'cotización' || estado === 'cotizacion';
+  const cotAceptada = String(ticket.cotAceptada || ticket.cot_aceptada || '').toLowerCase().trim();
+  const estaAceptado = cotAceptada === 'si' || cotAceptada === 'aprobada';
 
-  // Si el ticket está en fase de Cotización y NO tiene pedido SAP, ni PDF, ni piezas pedidas, NO genera envío
-  if (esCotizacion && !tienePedidoSAP && !tienePdfPedido && !algunaPiezaPedida) {
-    return false;
-  }
-
-  // Si tiene Pedido SAP, PDF de Pedido, Paquetería o Piezas en proceso, califica
+  // Si tiene Pedido SAP, PDF de Pedido, Paquetería o Piezas en proceso/entregadas, califica
   if (tienePedidoSAP || tienePdfPedido || tienePaqueteria || algunaPiezaPedida) {
     return true;
   }
 
-  // Si es subticket de refacciones (-A) o está en estado de Refacciones en proceso
-  if (isSubticketA || estado === 'refacciones') {
-    return true;
-  }
-
-  // Si está cerrado pero tenía refacciones confirmadas en catálogo
-  if (estado === 'cerrado' && (hasDirectParts || hasAssocParts)) {
+  // REGLA DE NEGOCIO: Tickets en estado Abierto, Cotización o Refacciones (incluidos subtickets -A)
+  // NO generan orden de envío hasta estar Aceptados o contar con Pedido SAP / Guía confirmada.
+  if (estado === 'cerrado' && estaAceptado && (hasDirectParts || hasAssocParts || isSubticketA)) {
     return true;
   }
 
@@ -203,8 +584,14 @@ window.asegurarGuiaEnvioParaTicket = function(ticket) {
   }
 
   // Generar nueva guía de envío automática
+  const nuevoFolioAuto = (typeof window.generarSiguienteFolioEnvio === 'function') 
+    ? window.generarSiguienteFolioEnvio() 
+    : `ENV-${new Date().getFullYear().toString().slice(-2)}001`;
+
   const nuevoEnvio = {
     id: `env-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+    folio: nuevoFolioAuto,
+    esPrueba: (typeof isTestModeActive === 'function' && isTestModeActive()) || (typeof isTestData === 'function' && isTestData(ticket)),
     ticketId: ticket.id,
     ticketFolio: ticket.folio || ticket.id,
     ticketAsunto: ticket.asunto || '',
@@ -254,7 +641,7 @@ window.asegurarGuiaEnvioParaTicket = function(ticket) {
 };
 
 // Obtiene la lista unificada de todas las guías de envío registradas
-window.obtenerTodosLosEnvios = function() {
+window.obtenerTodosLosEnvios = function(skipMigration = false) {
   let tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets) && tickets.length > 0) 
     ? tickets 
     : ((Array.isArray(window.tickets) && window.tickets.length > 0)
@@ -266,19 +653,72 @@ window.obtenerTodosLosEnvios = function() {
     tkts = tkts.filter(t => isTestData(t) === activeSandbox);
   }
 
+  let dbEnvios = [];
+  try {
+    dbEnvios = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+  } catch(e) {
+    dbEnvios = [];
+  }
+  if (typeof isTestModeActive === 'function' && typeof isTestData === 'function') {
+    const activeSandbox = isTestModeActive();
+    dbEnvios = dbEnvios.filter(dbe => isTestData(dbe) === activeSandbox);
+  }
+
+  // Pre-indexar envíos en sapi_envios_db por ID y por ticket
+  const dbEnviosMap = new Map();
+  const dbEnviosByTicket = new Map();
+  dbEnvios.forEach(dbe => {
+    if (!dbe || !dbe.id) return;
+    dbEnviosMap.set(dbe.id, dbe);
+    const tId = String(dbe.ticketId || '').trim();
+    const tFolio = String(dbe.ticketFolio || '').trim();
+    if (tId) {
+      if (!dbEnviosByTicket.has(tId)) dbEnviosByTicket.set(tId, []);
+      dbEnviosByTicket.get(tId).push(dbe);
+    }
+    if (tFolio && tFolio !== tId) {
+      if (!dbEnviosByTicket.has(tFolio)) dbEnviosByTicket.set(tFolio, []);
+      dbEnviosByTicket.get(tFolio).push(dbe);
+    }
+  });
+
   const enviosList = [];
+  const seenEnvioIds = new Set();
+  const seenDummyTickets = new Set();
 
   tkts.forEach(t => {
     // REGLA FUNDAMENTAL DE NEGOCIO:
-    // Los tickets en fase de cotización sin pedido en firme NO deben generar ni mostrar guías de envío
-    if (!window.ticketTienePedidoOEnvioValido(t)) return;
+    // Los tickets rechazados o en cotización sin pedido en firme NO deben generar ni mostrar guías de envío
+    if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(t)) return;
+    if (typeof window.ticketTienePedidoOEnvioValido === 'function' && !window.ticketTienePedidoOEnvioValido(t)) return;
 
-    let envios = t.envios || [];
+    const tId = String(t.id || '').trim();
+    const tFolio = String(t.folio || '').trim();
+
+    // 1. Obtener envíos del ticket (priorizar los ya guardados en sapi_envios_db para evitar duplicados fantasma)
+    let envios = [];
+    if (Array.isArray(t.envios) && t.envios.length > 0) {
+      const hasRealInDb = (tId && dbEnviosByTicket.has(tId)) || (tFolio && dbEnviosByTicket.has(tFolio));
+      envios = t.envios.filter(e => {
+        if (!e) return false;
+        if (e.id && (e.id.startsWith('auto-') || e.id.startsWith('legacy-')) && hasRealInDb) return false;
+        return true;
+      });
+    }
+
+    // Si después de filtrar no hay envíos en t.envios, verificar si dbEnvios ya tiene el envío real
+    if (envios.length === 0) {
+      const fromDb = (tId && dbEnviosByTicket.get(tId)) || (tFolio && dbEnviosByTicket.get(tFolio)) || [];
+      if (fromDb.length > 0) {
+        envios = fromDb;
+        t.envios = envios;
+      }
+    }
+
     const cat = String(t.categoria || '').toLowerCase();
     const hasDirectParts = Array.isArray(t.refaccionesSeleccionadas) && t.refaccionesSeleccionadas.length > 0;
     const isSubticketA = t.folio && t.folio.endsWith('-A');
     const hasExplicitGuia = !!(t.guiaPedido && t.guiaPedido.trim());
-    const isRef = cat.includes('refacci') || cat.includes('garant') || isSubticketA;
 
     // Buscar refacciones en orden de servicio asociada si no las tiene directamente
     let partsList = (t.refaccionesSeleccionadas || []).map(p => ({
@@ -302,7 +742,6 @@ window.obtenerTodosLosEnvios = function() {
       }
     }
 
-    // Fallback inteligente: SOLO para subtickets -A o tickets con guía que describan la pieza en asunto
     if (partsList.length === 0 && (isSubticketA || hasExplicitGuia)) {
       const fallbackDesc = (t.asunto || t.descripcion || t.concepto || '').trim();
       if (fallbackDesc) {
@@ -316,36 +755,52 @@ window.obtenerTodosLosEnvios = function() {
     }
 
     const hasAnyParts = partsList.length > 0;
-
-    // Solo incluir tickets que realmente tengan refacciones, guías o sean subticket de refacciones (-A)
     const shouldHaveEnvio = (envios.length > 0) || hasDirectParts || hasAnyParts || isSubticketA || hasExplicitGuia;
-
     if (!shouldHaveEnvio) return;
 
-    // Si es un ticket de refacciones pero no tiene aún un array explícito de envíos, generar su guía inicial
+    // Si aún no tiene envío en t.envios ni en dbEnvios, inicializar guía
     if (envios.length === 0) {
       const isEntregado = (hasAnyParts && partsList.every(p => p.estatusPedido === 'Entregado al Técnico')) || t.estatusPedido === 'Entregado al Técnico';
-
       envios = [{
         id: `auto-${t.id}`,
+        folio: t.envioFolio || '',
         paqueteria: t.paqueteria || 'Por Definir',
         guiaPedido: t.guiaPedido || '',
-        urlRastreo: window.obtenerUrlRastreoPaqueteria(t.paqueteria, t.guiaPedido),
+        urlRastreo: (window.obtenerUrlRastreoPaqueteria ? window.obtenerUrlRastreoPaqueteria(t.paqueteria, t.guiaPedido) : ''),
         fechaPedido: t.fechaPedido || (t.fechaCreacion ? t.fechaCreacion.split('T')[0] : (t.fecha ? t.fecha.split('T')[0] : '')),
+        fechaEnvio: t.fechaPedido || (t.fechaCreacion ? t.fechaCreacion.split('T')[0] : (t.fecha ? t.fecha.split('T')[0] : '')),
         fechaEntrega: t.fechaEntrega || '',
         llego: !!isEntregado,
         fechaLlegada: t.fechaEntrega || (isEntregado ? (t.fechaCierre ? t.fechaCierre.split('T')[0] : '') : ''),
         parts: partsList,
         pdfGuia: t.pdfGuia || '',
-        notas: t.notas || ''
+        notas: t.notas || '',
+        responsable: t.responsableEnvio || ''
       }];
     }
 
     envios.forEach(e => {
+      if (!e || !e.id || seenEnvioIds.has(e.id)) return;
+
       // Determinar estatus del envío con precisión
       let estatus = 'En Preparación';
       const guiaValida = e.guiaPedido && String(e.guiaPedido).trim().length > 0;
       const partesEntregadas = Array.isArray(e.parts) && e.parts.length > 0 && e.parts.every(p => p.estatusPedido === 'Entregado al Técnico');
+      const paqLower = String(e.paqueteria || '').trim().toLowerCase();
+      const esDummy = !guiaValida && !e.llego && !partesEntregadas && (!paqLower || paqLower === 'por definir' || paqLower === 'sin definir');
+      const dummyKey = tId || tFolio;
+
+      if (esDummy && dummyKey) {
+        if (seenDummyTickets.has(dummyKey)) return;
+        seenDummyTickets.add(dummyKey);
+      }
+
+      seenEnvioIds.add(e.id);
+
+      // Sincronizar folio desde dbEnviosMap si el objeto en ticket no lo tenía
+      if (!e.folio && dbEnviosMap.has(e.id)) {
+        e.folio = dbEnviosMap.get(e.id).folio || '';
+      }
 
       if (e.llego || partesEntregadas) {
         estatus = 'Entregado';
@@ -356,7 +811,8 @@ window.obtenerTodosLosEnvios = function() {
       }
 
       enviosList.push({
-        id: e.id || Math.random().toString(36).substring(2, 9),
+        id: e.id,
+        folio: e.folio || '',
         ticketId: t.id,
         ticketFolio: t.folio || t.id,
         ticketAsunto: t.asunto || '',
@@ -365,7 +821,7 @@ window.obtenerTodosLosEnvios = function() {
         sitio: t.sitio || 'General',
         paqueteria: e.paqueteria || 'Por Definir',
         guiaPedido: e.guiaPedido || '',
-        urlRastreo: e.urlRastreo || window.obtenerUrlRastreoPaqueteria(e.paqueteria, e.guiaPedido),
+        urlRastreo: e.urlRastreo || (window.obtenerUrlRastreoPaqueteria ? window.obtenerUrlRastreoPaqueteria(e.paqueteria, e.guiaPedido) : ''),
         fechaEnvio: e.fechaPedido || e.fechaEnvio || '',
         fechaPedido: e.fechaPedido || e.fechaEnvio || '',
         fechaEntrega: e.fechaEntrega || '',
@@ -374,51 +830,233 @@ window.obtenerTodosLosEnvios = function() {
         estatus: estatus,
         parts: (e.parts && e.parts.length > 0) ? e.parts : partsList,
         pdfGuia: e.pdfGuia || '',
-        notas: e.notas || ''
+        notas: e.notas || '',
+        responsable: e.responsable || t.responsableEnvio || ''
       });
     });
   });
 
   // Incluir envíos independientes desde sapi_envios_db si no están ya en la lista
-  try {
-    let dbEnvios = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
-    if (typeof isTestModeActive === 'function' && typeof isTestData === 'function') {
-      const activeSandbox = isTestModeActive();
-      dbEnvios = dbEnvios.filter(dbe => isTestData(dbe) === activeSandbox);
-    }
-    dbEnvios.forEach(dbe => {
-      // Si el envío pertenece a un ticket, verificar que el ticket realmente tenga pedido válido
-      if (dbe.ticketId) {
-        const associatedTicket = tkts.find(tk => tk.id === dbe.ticketId || tk.folio === dbe.ticketFolio);
-        if (associatedTicket && !window.ticketTienePedidoOEnvioValido(associatedTicket)) {
+  dbEnvios.forEach(dbe => {
+    if (!dbe || !dbe.id || seenEnvioIds.has(dbe.id)) return;
+    if (!dbe.ticketId && dbe.ticketFolio === 'Directo') return;
+
+    // Si el envío pertenece a un ticket, verificar que el ticket realmente tenga pedido válido y no esté rechazado
+    if (dbe.ticketId) {
+      const associatedTicket = tkts.find(tk => tk.id === dbe.ticketId || tk.folio === dbe.ticketFolio);
+      if (associatedTicket) {
+        if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(associatedTicket)) {
+          return; // Omitir envíos de tickets rechazados
+        }
+        if (typeof window.ticketTienePedidoOEnvioValido === 'function' && !window.ticketTienePedidoOEnvioValido(associatedTicket)) {
           return; // Omitir envío dummy de ticket en cotización sin pedido
         }
-        if (associatedTicket) {
-          if (!dbe.parts || dbe.parts.length === 0) {
-            if (Array.isArray(associatedTicket.refaccionesSeleccionadas) && associatedTicket.refaccionesSeleccionadas.length > 0) {
-              dbe.parts = associatedTicket.refaccionesSeleccionadas;
-            } else if (associatedTicket.asunto || associatedTicket.descripcion) {
-              dbe.parts = [{
-                clave: 'S/C',
-                descripcion: (associatedTicket.asunto || associatedTicket.descripcion).trim(),
-                cantidad: 1,
-                estatusPedido: associatedTicket.estatusPedido || 'Por Pedir'
-              }];
+        if (!dbe.parts || dbe.parts.length === 0) {
+          if (Array.isArray(associatedTicket.refaccionesSeleccionadas) && associatedTicket.refaccionesSeleccionadas.length > 0) {
+            dbe.parts = associatedTicket.refaccionesSeleccionadas;
+          } else if (associatedTicket.asunto || associatedTicket.descripcion) {
+            dbe.parts = [{
+              clave: 'S/C',
+              descripcion: (associatedTicket.asunto || associatedTicket.descripcion).trim(),
+              cantidad: 1,
+              estatusPedido: associatedTicket.estatusPedido || 'Por Pedir'
+            }];
+          }
+        }
+        if (!dbe.ticketAsunto) dbe.ticketAsunto = associatedTicket.asunto || '';
+        if (!dbe.responsable && associatedTicket.responsableEnvio) dbe.responsable = associatedTicket.responsableEnvio;
+      }
+    }
+
+    const guiaValida = dbe.guiaPedido && String(dbe.guiaPedido).trim().length > 0;
+    const paqLower = String(dbe.paqueteria || '').trim().toLowerCase();
+    const esDummy = !guiaValida && !dbe.llego && (!paqLower || paqLower === 'por definir' || paqLower === 'sin definir');
+    const dummyKey = String(dbe.ticketId || dbe.ticketFolio || '').trim();
+    if (esDummy && dummyKey) {
+      if (seenDummyTickets.has(dummyKey)) return;
+      seenDummyTickets.add(dummyKey);
+    }
+
+    seenEnvioIds.add(dbe.id);
+    if (!dbe.folio) dbe.folio = '';
+    enviosList.push(dbe);
+  });
+
+  // Auto-migración y foliado retroactivo si existen envíos sin folio
+  if (!skipMigration && enviosList.some(e => !e.folio)) {
+    try {
+      if (typeof window.migrarFoliosEnviosExistentes === 'function') {
+        window.migrarFoliosEnviosExistentes();
+        const foliosMap = new Map();
+        try {
+          const freshDb = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+          freshDb.forEach(x => {
+            if (x.id && x.folio) foliosMap.set(x.id, x.folio);
+            if (x.ticketId && x.folio) foliosMap.set(`tkt-id-${x.ticketId}`, x.folio);
+            if (x.ticketFolio && x.folio) foliosMap.set(`tkt-folio-${x.ticketFolio}`, x.folio);
+          });
+        } catch(e) {}
+        enviosList.forEach(item => {
+          if (!item.folio) {
+            if (foliosMap.has(item.id)) {
+              item.folio = foliosMap.get(item.id);
+            } else if (item.ticketId && foliosMap.has(`tkt-id-${item.ticketId}`)) {
+              item.folio = foliosMap.get(`tkt-id-${item.ticketId}`);
+            } else if (item.ticketFolio && foliosMap.has(`tkt-folio-${item.ticketFolio}`)) {
+              item.folio = foliosMap.get(`tkt-folio-${item.ticketFolio}`);
             }
           }
-          if (!dbe.ticketAsunto) dbe.ticketAsunto = associatedTicket.asunto || '';
-        }
+        });
       }
-      if (!enviosList.some(x => x.id === dbe.id)) {
-        enviosList.push(dbe);
+    } catch(e) {}
+  }
+
+  // Garantía absoluta: ningún envío retornado puede quedar sin folio
+  if (enviosList.some(e => !e.folio)) {
+    const year2Digits = new Date().getFullYear().toString().slice(-2);
+    enviosList.forEach(e => {
+      if (!e.folio) {
+        e.folio = (typeof window !== 'undefined' && typeof window.generarSiguienteFolioEnvio === 'function')
+          ? window.generarSiguienteFolioEnvio(e.fechaPedido || e.fechaEnvio)
+          : (typeof generarSiguienteFolioEnvio === 'function' ? generarSiguienteFolioEnvio(e.fechaPedido || e.fechaEnvio) : `ENV-${year2Digits}001`);
       }
     });
-  } catch(e) {}
+  }
 
   return enviosList;
 };
 
-// Limpia envíos ficticios generados en tickets que aún están en cotización sin pedido
+// Obtiene la lista de guías u órdenes de envío vinculadas a un ticket específico
+window.obtenerEnviosVinculadosATicket = function(ticket) {
+  if (!ticket) return [];
+  if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(ticket)) {
+    return [];
+  }
+  const allEnvios = typeof window.obtenerTodosLosEnvios === 'function' ? window.obtenerTodosLosEnvios() : [];
+
+  const ticketId = String(ticket.id || '').trim();
+  const ticketFolio = String(ticket.folio || '').trim();
+  const baseFolio = ticketFolio.replace(/-A$/i, '');
+  const subFolio = ticketFolio.endsWith('-A') ? ticketFolio : (ticketFolio ? `${ticketFolio}-A` : '');
+
+  // Buscar orden asociada si existe
+  let assocOrderId = '';
+  let assocOrderFolio = '';
+  if (typeof window.obtenerOrdenAsociadaTicket === 'function') {
+    const ao = window.obtenerOrdenAsociadaTicket(ticket);
+    if (ao) {
+      assocOrderId = String(ao.id || '').trim();
+      assocOrderFolio = String(ao.folio || '').trim();
+    }
+  }
+
+  const rawMatches = allEnvios.filter(e => {
+    if (!e) return false;
+    const eTicketId = String(e.ticketId || '').trim();
+    const eTicketFolio = String(e.ticketFolio || '').trim();
+
+    if (ticketId && eTicketId === ticketId) return true;
+    if (ticketFolio && eTicketFolio === ticketFolio) return true;
+    if (baseFolio && (eTicketFolio === baseFolio || eTicketFolio.replace(/-A$/i, '') === baseFolio)) return true;
+    if (subFolio && eTicketFolio === subFolio) return true;
+    if (assocOrderId && eTicketId === assocOrderId) return true;
+    if (assocOrderFolio && eTicketFolio === assocOrderFolio) return true;
+    return false;
+  });
+
+  // Deduplicar tarjetas repetidas por ID o múltiples dummies sin guía para el mismo ticket
+  const matches = [];
+  const seenIds = new Set();
+  const seenDummyTicket = new Set();
+  rawMatches.forEach(m => {
+    if (!m || !m.id || seenIds.has(m.id)) return;
+    const tieneGuia = String(m.guiaPedido || '').trim().length > 0;
+    const paq = String(m.paqueteria || '').trim().toLowerCase();
+    const esDummy = !tieneGuia && !m.llego && (!paq || paq === 'por definir' || paq === 'sin definir');
+    const tKey = String(m.ticketId || m.ticketFolio || ticketId || ticketFolio).trim();
+    if (esDummy && tKey) {
+      if (seenDummyTicket.has(tKey)) return;
+      seenDummyTicket.add(tKey);
+    }
+    seenIds.add(m.id);
+    matches.push(m);
+  });
+
+  // Si el ticket tiene directamente guías en su propiedad t.envios (solo si califica o tiene guía real)
+  if (Array.isArray(ticket.envios)) {
+    ticket.envios.forEach(te => {
+      if (!te) return;
+      const tieneGuia = String(te.guiaPedido || '').trim().length > 0;
+      const paq = String(te.paqueteria || '').trim().toLowerCase();
+      const esDummy = !tieneGuia && !te.llego && (!paq || paq === 'por definir' || paq === 'sin definir');
+      if (esDummy && (matches.length > 0 || (typeof window.ticketTienePedidoOEnvioValido === 'function' && !window.ticketTienePedidoOEnvioValido(ticket)))) {
+        return;
+      }
+      const exists = matches.some(m => m.id === te.id || (te.guiaPedido && String(m.guiaPedido).trim() === String(te.guiaPedido).trim()));
+      if (!exists) {
+        let estatus = te.estatus;
+        if (!estatus) {
+          if (te.llego) estatus = 'Entregado';
+          else if (te.guiaPedido && String(te.guiaPedido).trim()) estatus = 'En Tránsito';
+          else estatus = 'En Preparación';
+        }
+        matches.push({
+          id: te.id || `env-init-${ticket.id || Date.now()}`,
+          folio: te.folio || '',
+          ticketId: ticket.id,
+          ticketFolio: ticket.folio || ticket.id,
+          ticketAsunto: ticket.asunto || '',
+          cliente: ticket.cliente || '',
+          sitio: ticket.sitio || '',
+          paqueteria: te.paqueteria || 'Por Definir',
+          guiaPedido: te.guiaPedido || '',
+          urlRastreo: te.urlRastreo || (window.obtenerUrlRastreoPaqueteria ? window.obtenerUrlRastreoPaqueteria(te.paqueteria, te.guiaPedido) : ''),
+          fechaEnvio: te.fechaEnvio || te.fechaPedido || '',
+          fechaPedido: te.fechaPedido || te.fechaEnvio || '',
+          fechaEntrega: te.fechaEntrega || '',
+          fechaLlegada: te.fechaLlegada || '',
+          llego: !!te.llego,
+          estatus: estatus,
+          parts: Array.isArray(te.parts) && te.parts.length > 0 ? te.parts : (ticket.refaccionesSeleccionadas || []),
+          pdfGuia: te.pdfGuia || '',
+          notas: te.notas || '',
+          responsable: te.responsable || ticket.responsableEnvio || ''
+        });
+      }
+    });
+  }
+
+  // Si el ticket tiene número de guía o paquetería legacy y matches sigue vacío
+  if (matches.length === 0 && (ticket.guiaPedido || (ticket.paqueteria && String(ticket.paqueteria).toLowerCase() !== 'por definir'))) {
+    const isEntregado = !!(ticket.estatusPedido === 'Entregado al Técnico');
+    matches.push({
+      id: `legacy-${ticket.id}`,
+      folio: ticket.envioFolio || '',
+      ticketId: ticket.id,
+      ticketFolio: ticket.folio || ticket.id,
+      ticketAsunto: ticket.asunto || '',
+      cliente: ticket.cliente || '',
+      sitio: ticket.sitio || '',
+      paqueteria: ticket.paqueteria || 'Por Definir',
+      guiaPedido: ticket.guiaPedido || '',
+      urlRastreo: window.obtenerUrlRastreoPaqueteria ? window.obtenerUrlRastreoPaqueteria(ticket.paqueteria, ticket.guiaPedido) : '',
+      fechaEnvio: ticket.fechaPedido || ticket.fechaEnvio || '',
+      fechaPedido: ticket.fechaPedido || ticket.fechaEnvio || '',
+      fechaEntrega: ticket.fechaEntrega || '',
+      fechaLlegada: ticket.fechaLlegada || '',
+      llego: isEntregado,
+      estatus: isEntregado ? 'Entregado' : (ticket.guiaPedido ? 'En Tránsito' : 'En Preparación'),
+      parts: ticket.refaccionesSeleccionadas || [],
+      pdfGuia: ticket.pdfGuia || '',
+      notas: ticket.notas || '',
+      responsable: ticket.responsableEnvio || ''
+    });
+  }
+
+  return matches;
+};
+
+// Limpia envíos ficticios generados en tickets rechazados o en cotización sin pedido
 window.purgarEnviosEnCotizacionSinPedido = function() {
   try {
     let tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets) && tickets.length > 0)
@@ -430,7 +1068,13 @@ window.purgarEnviosEnCotizacionSinPedido = function() {
 
     if (tkts && Array.isArray(tkts)) {
       tkts.forEach(t => {
-        if (!window.ticketTienePedidoOEnvioValido(t) && Array.isArray(t.envios) && t.envios.length > 0) {
+        if (!Array.isArray(t.envios) || t.envios.length === 0) return;
+        if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(t)) {
+          t.envios = [];
+          modified = true;
+          return;
+        }
+        if (!window.ticketTienePedidoOEnvioValido(t)) {
           const reales = t.envios.filter(e => {
             const tieneGuia = String(e.guiaPedido || '').trim().length > 0;
             const paq = String(e.paqueteria || '').trim().toLowerCase();
@@ -448,15 +1092,33 @@ window.purgarEnviosEnCotizacionSinPedido = function() {
       }
     }
 
-    if (dbEnvios.length > 0 && tkts && Array.isArray(tkts)) {
+    if (dbEnvios.length > 0) {
+      const seenDummyPerTkt = new Set();
       const dbLimpios = dbEnvios.filter(dbe => {
+        if (!dbe || !dbe.id) return false;
+        if (!dbe.ticketId && dbe.ticketFolio === 'Directo') return false;
         if (!dbe.ticketId) return true;
-        const associatedTicket = tkts.find(tk => tk.id === dbe.ticketId || tk.folio === dbe.ticketFolio);
-        if (associatedTicket && !window.ticketTienePedidoOEnvioValido(associatedTicket)) {
-          const tieneGuia = String(dbe.guiaPedido || '').trim().length > 0;
-          const paq = String(dbe.paqueteria || '').trim().toLowerCase();
-          const esDummy = !tieneGuia && (!paq || paq === 'por definir');
-          return !esDummy;
+        if (tkts && Array.isArray(tkts)) {
+          const associatedTicket = tkts.find(tk => tk.id === dbe.ticketId || tk.folio === dbe.ticketFolio);
+          if (associatedTicket) {
+            if (typeof window.esTicketRechazado === 'function' && window.esTicketRechazado(associatedTicket)) {
+              return false;
+            }
+            if (!window.ticketTienePedidoOEnvioValido(associatedTicket)) {
+              const tieneGuia = String(dbe.guiaPedido || '').trim().length > 0;
+              const paq = String(dbe.paqueteria || '').trim().toLowerCase();
+              const esDummy = !tieneGuia && (!paq || paq === 'por definir');
+              return !esDummy;
+            }
+          }
+        }
+        const tieneGuia = String(dbe.guiaPedido || '').trim().length > 0;
+        const paq = String(dbe.paqueteria || '').trim().toLowerCase();
+        const esDummy = !tieneGuia && !dbe.llego && (!paq || paq === 'por definir' || paq === 'sin definir');
+        if (esDummy && (dbe.ticketId || dbe.ticketFolio)) {
+          const k = String(dbe.ticketId || dbe.ticketFolio).trim();
+          if (seenDummyPerTkt.has(k)) return false;
+          seenDummyPerTkt.add(k);
         }
         return true;
       });
@@ -548,6 +1210,7 @@ window.renderEnvios = function() {
     if (fPaq !== 'todas' && !String(e.paqueteria).toLowerCase().includes(fPaq.toLowerCase())) return false;
 
     if (q) {
+      const matchFolio = String(e.folio || '').toLowerCase().includes(q);
       const matchGuia = String(e.guiaPedido || '').toLowerCase().includes(q);
       const matchTicket = String(e.ticketFolio || '').toLowerCase().includes(q);
       const matchAsunto = String(e.ticketAsunto || '').toLowerCase().includes(q);
@@ -559,7 +1222,7 @@ window.renderEnvios = function() {
         String(p.descripcion || '').toLowerCase().includes(q)
       );
 
-      if (!matchGuia && !matchTicket && !matchAsunto && !matchCliente && !matchSitio && !matchPaq && !matchParts) {
+      if (!matchFolio && !matchGuia && !matchTicket && !matchAsunto && !matchCliente && !matchSitio && !matchPaq && !matchParts) {
         return false;
       }
     }
@@ -587,7 +1250,7 @@ window.renderEnvios = function() {
     if (tbody) {
       tbody.innerHTML = `
         <tr>
-          <td colspan="11" class="empty-state" style="padding:3rem 1rem; text-align:center; color:var(--text-muted);">
+          <td colspan="12" class="empty-state" style="padding:3rem 1rem; text-align:center; color:var(--text-muted);">
             <i data-lucide="package" style="width:36px; height:36px; stroke-width:1.5; color:var(--accent); margin-bottom:0.5rem; display:block; margin-inline:auto;"></i>
             ${q || fEstado !== 'todos' || fPaq !== 'todas' ? 'No se encontraron envíos que coincidan con los filtros aplicados.' : 'No hay guías de envío registradas aún.'}
           </td>
@@ -708,6 +1371,11 @@ window.renderEnvios = function() {
             <button class="action-btn del" onclick="window.eliminarEnvio('${e.id}', '${e.ticketId}')" title="Eliminar" style="padding:4px; display:inline-flex; align-items:center; justify-content:center;"><i data-lucide="trash-2" style="width:14px; height:14px;"></i></button>
           </div>
         </td>
+        <td data-label="Folio" onclick="window.abrirDetalleEnvio('${e.id}')" style="white-space:nowrap;">
+          <span style="font-family:monospace; font-weight:800; color:var(--accent); font-size:0.88rem; background:rgba(234,88,12,0.08); padding:2px 7px; border-radius:5px; border:1px solid rgba(234,88,12,0.25);">
+            ${e.folio || '—'}
+          </span>
+        </td>
         <td data-label="Guía" onclick="window.abrirDetalleEnvio('${e.id}')" style="white-space:nowrap;">
           <span style="font-family:monospace; font-weight:700; color:var(--text-primary); font-size:0.88rem;">
             ${e.guiaPedido || '<i style="color:var(--text-muted); font-weight:normal;">Sin guía</i>'}
@@ -788,7 +1456,10 @@ window.renderEnvios = function() {
     htmlMobileCards += `
       <div class="mec-card" onclick="window.abrirDetalleEnvio('${e.id}')">
         <div class="mec-header">
-          <span class="mec-guia">${guiaDisplay}</span>
+          <div style="display:flex; align-items:center; gap:6px;">
+            ${e.folio ? `<span style="font-family:monospace; font-weight:800; color:var(--accent); font-size:0.82rem; background:rgba(234,88,12,0.1); border:1px solid rgba(234,88,12,0.25); padding:1px 5px; border-radius:4px;">${e.folio}</span>` : ''}
+            <span class="mec-guia">${guiaDisplay}</span>
+          </div>
           <span class="mec-status status-${statusKey}" style="color:${statusColor}; background:${statusBg}; border-color:${statusBorder};">
             ${safeEscape(e.estatus || 'En Preparación')}
           </span>
@@ -844,6 +1515,7 @@ window.exportarEnviosAExcel = function() {
 
     return {
       '#': idx + 1,
+      'Folio Envío': e.folio || '',
       'No. de Guía': e.guiaPedido || 'Sin guía',
       'Paquetería': e.paqueteria || 'Por Definir',
       'Estatus': e.estatus || 'En Preparación',
@@ -869,6 +1541,7 @@ window.exportarEnviosAExcel = function() {
 
     ws['!cols'] = [
       { wch: 6 },   // #
+      { wch: 14 },  // Folio Envío
       { wch: 18 },  // No. de Guía
       { wch: 16 },  // Paquetería
       { wch: 16 },  // Estatus
@@ -1001,9 +1674,17 @@ window.abrirModalNuevoEnvio = function(ticketId, envioId) {
   }
 
   // Si estamos editando una guía existente
-  if (envioId && selectedTicket && selectedTicket.envios) {
-    const env = selectedTicket.envios.find(e => e.id === envioId);
+  if (envioId) {
+    let env = (selectedTicket && selectedTicket.envios) ? selectedTicket.envios.find(e => e.id === envioId) : null;
+    if (!env) {
+      const todosEnvios = window.obtenerTodosLosEnvios ? window.obtenerTodosLosEnvios(true) : [];
+      env = todosEnvios.find(e => e.id === envioId);
+    }
     if (env) {
+      if (!selectedTicket && env.ticketId) {
+        selectedTicket = tkts.find(t => t.id === env.ticketId);
+        if (selectTkt) selectTkt.value = env.ticketId;
+      }
       document.getElementById('envio-input-paqueteria').value = env.paqueteria || 'DHL';
       document.getElementById('envio-input-guia').value = env.guiaPedido || '';
       document.getElementById('envio-input-url-rastreo').value = env.urlRastreo || window.obtenerUrlRastreoPaqueteria(env.paqueteria, env.guiaPedido);
@@ -1033,7 +1714,12 @@ window.cerrarModalEnvio = function(e) {
     modal.style.display = 'none';
     modal.classList.remove('open');
   }
-  document.body.style.overflow = '';
+  const ticketModal = document.getElementById('modal-ticket-detalle-overlay');
+  if (ticketModal && (ticketModal.classList.contains('open') || ticketModal.style.display === 'flex')) {
+    document.body.style.overflow = 'hidden';
+  } else {
+    document.body.style.overflow = '';
+  }
 };
 
 // Evento al seleccionar un ticket en el modal de envío
@@ -1146,12 +1832,37 @@ window.guardarModalEnvio = async function(event) {
 
   if (!t.envios) t.envios = [];
 
+  // Resolver o generar folio
+  let folioEnvio = '';
+  const existingInTicket = t.envios.find(e => e.id === envioId);
+  if (existingInTicket && existingInTicket.folio) {
+    folioEnvio = existingInTicket.folio;
+  } else {
+    try {
+      const dbEnvios = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+      const existDb = dbEnvios.find(e => e.id === envioId);
+      if (existDb && existDb.folio) folioEnvio = existDb.folio;
+    } catch(e) {}
+  }
+  if (!folioEnvio) {
+    folioEnvio = (typeof window.generarSiguienteFolioEnvio === 'function')
+      ? window.generarSiguienteFolioEnvio(fechaPedido)
+      : `ENV-${new Date().getFullYear().toString().slice(-2)}001`;
+  }
+
   const nuevoEnvioObj = {
-    id: envioId || Math.random().toString(36).substring(2, 9),
+    id: envioId || `env-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`,
+    folio: folioEnvio,
+    esPrueba: (typeof isTestModeActive === 'function' && isTestModeActive()) || (typeof isTestData === 'function' && isTestData(t)),
+    ticketId: t.id,
+    ticketFolio: t.folio || t.id,
+    cliente: t.cliente || 'Sin cliente',
+    sitio: t.sitio || 'General',
     paqueteria,
     guiaPedido,
     urlRastreo: urlRastreo || window.obtenerUrlRastreoPaqueteria(paqueteria, guiaPedido),
     fechaPedido,
+    fechaEnvio: fechaPedido,
     fechaEntrega,
     llego,
     fechaLlegada: llego ? (fechaLlegada || new Date().toISOString().split('T')[0]) : '',
@@ -1166,7 +1877,20 @@ window.guardarModalEnvio = async function(event) {
     t.envios.push(nuevoEnvioObj);
   }
 
+  // Guardar también en sapi_envios_db
+  try {
+    const dbEnvios = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+    const dIdx = dbEnvios.findIndex(e => e.id === nuevoEnvioObj.id);
+    if (dIdx >= 0) {
+      dbEnvios[dIdx] = { ...dbEnvios[dIdx], ...nuevoEnvioObj };
+    } else {
+      dbEnvios.unshift(nuevoEnvioObj);
+    }
+    localStorage.setItem('sapi_envios_db', JSON.stringify(dbEnvios));
+  } catch(e) {}
+
   // Actualizar datos legacy principales en el ticket
+  t.envioOmitido = false;
   t.paqueteria = paqueteria;
   t.guiaPedido = guiaPedido;
   t.fechaPedido = fechaPedido;
@@ -1197,6 +1921,12 @@ window.guardarModalEnvio = async function(event) {
   window.renderEnvios();
   if (typeof renderTickets === 'function') renderTickets();
 
+  // Si el modal de detalle del ticket estaba abierto para este ticket, refrescarlo de inmediato
+  const ticketModal = document.getElementById('modal-ticket-detalle-overlay');
+  if (ticketModal && (ticketModal.classList.contains('open') || ticketModal.style.display === 'flex') && typeof window.verDetalleTicket === 'function') {
+    window.verDetalleTicket(ticketId);
+  }
+
   mostrarNotificacion(`Guía de envío ${guiaPedido || 'guardada'} con éxito.`, 'success');
 };
 
@@ -1217,7 +1947,13 @@ window.abrirDetalleEnvio = function(envioId) {
   const body = document.getElementById('detalle-envio-body');
   const title = document.getElementById('detalle-envio-title');
 
-  if (title) title.innerHTML = `<span style="font-family:monospace; font-weight:800;">${env.guiaPedido ? `Guía: ${env.guiaPedido}` : 'Guía de Envío'}</span>`;
+  if (title) title.innerHTML = `
+    <div style="display:flex; align-items:center; gap:8px;">
+      <span style="font-family:monospace; font-weight:800; color:var(--accent); font-size:1.05rem;">${env.folio || 'ENV'}</span>
+      <span style="font-size:0.85rem; color:var(--text-muted); font-weight:normal;">•</span>
+      <span style="font-family:monospace; font-weight:700; font-size:0.95rem;">${env.guiaPedido ? `Guía: ${env.guiaPedido}` : 'Sin guía asignada'}</span>
+    </div>
+  `;
 
   const trackingUrl = env.urlRastreo || window.obtenerUrlRastreoPaqueteria(env.paqueteria, env.guiaPedido);
 
@@ -1342,6 +2078,11 @@ window.abrirDetalleEnvio = function(envioId) {
       <!-- Grid de Datos Clave -->
       <div class="detalle-grid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:0.75rem; background:var(--bg-card); border:1px solid var(--border); border-radius:8px; padding:0.85rem 1rem;">
         <div class="detalle-field">
+          <div class="detalle-label" style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:600;">Folio Envío</div>
+          <div class="detalle-value" style="font-family:monospace; font-weight:800; font-size:0.95rem; color:var(--accent);">${env.folio || '—'}</div>
+        </div>
+
+        <div class="detalle-field">
           <div class="detalle-label" style="font-size:0.72rem; color:var(--text-muted); text-transform:uppercase; font-weight:600;">Número de Guía</div>
           <div class="detalle-value" style="font-family:monospace; font-weight:700; font-size:0.95rem; color:var(--text-primary);">${env.guiaPedido || '<i style="color:var(--text-muted); font-weight:normal;">Sin guía</i>'}</div>
         </div>
@@ -1462,11 +2203,17 @@ window.cerrarDetalleEnvio = function(e) {
     modal.style.display = 'none';
     modal.classList.remove('open');
   }
-  document.body.style.overflow = '';
+  const ticketModal = document.getElementById('modal-ticket-detalle-overlay');
+  if (ticketModal && (ticketModal.classList.contains('open') || ticketModal.style.display === 'flex')) {
+    document.body.style.overflow = 'hidden';
+  } else {
+    document.body.style.overflow = '';
+  }
 };
 
-// Elimina una guía de envío de su ticket
+// Elimina una guía de envío de su ticket y de la base de datos local y remota
 window.eliminarEnvio = async function(envioId, ticketId) {
+  if (!envioId) return;
   const confirmed = await window.confirmarAccion({
     titulo: 'Eliminar Guía de Envío',
     mensaje: '¿Estás seguro de que deseas eliminar esta guía de envío? Las refacciones volverán al estatus por pedir si no están en otra guía.',
@@ -1476,20 +2223,180 @@ window.eliminarEnvio = async function(envioId, ticketId) {
   });
   if (!confirmed) return;
 
-  const tkts = (typeof tickets !== 'undefined' && tickets) ? tickets : [];
-  const t = tkts.find(x => x.id === ticketId);
-  if (t && t.envios) {
-    t.envios = t.envios.filter(e => e.id !== envioId);
-    if (typeof safeSetJSON === 'function') safeSetJSON('sapi_tickets', tickets);
-    if (window.pushToSupabase) window.pushToSupabase('tickets', t);
+  // 1. Eliminar inmediatamente de sapi_envios_db en localStorage y memoria
+  try {
+    const dbEnvios = JSON.parse(localStorage.getItem('sapi_envios_db') || '[]');
+    const dbFiltrados = dbEnvios.filter(e => e && e.id !== envioId);
+    if (dbFiltrados.length !== dbEnvios.length) {
+      localStorage.setItem('sapi_envios_db', JSON.stringify(dbFiltrados));
+    }
+    if (typeof window !== 'undefined' && Array.isArray(window.sapiEnviosDb)) {
+      window.sapiEnviosDb = window.sapiEnviosDb.filter(e => e && e.id !== envioId);
+    }
+  } catch(e) {
+    console.warn('[Envios] Error limpiando sapi_envios_db:', e);
   }
 
+  // 2. Buscar el ticket asociado y eliminar la guía de t.envios
+  const tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets) && tickets.length > 0)
+    ? tickets
+    : ((typeof window !== 'undefined' && Array.isArray(window.tickets) && window.tickets.length > 0)
+      ? window.tickets
+      : (typeof safeGetJSON === 'function' ? safeGetJSON('sapi_tickets', []) : JSON.parse(localStorage.getItem('sapi_tickets') || '[]')));
+
+  const t = tkts.find(x => x && (
+    (ticketId && (x.id === ticketId || x.folio === ticketId)) ||
+    (Array.isArray(x.envios) && x.envios.some(e => e && e.id === envioId))
+  ));
+
+  if (t) {
+    if (Array.isArray(t.envios)) {
+      t.envios = t.envios.filter(e => e && e.id !== envioId);
+    } else {
+      t.envios = [];
+    }
+
+    // Si era la última guía del ticket, marcar envioOmitido para evitar que se regenere automáticamente
+    if (t.envios.length === 0) {
+      t.envioOmitido = true;
+      t.guiaPedido = '';
+      t.paqueteria = '';
+    } else {
+      const first = t.envios[0];
+      t.paqueteria = first.paqueteria || '';
+      t.guiaPedido = first.guiaPedido || '';
+    }
+
+    if (typeof safeSetJSON === 'function') safeSetJSON('sapi_tickets', tkts);
+    else if (typeof localStorage !== 'undefined') localStorage.setItem('sapi_tickets', JSON.stringify(tkts));
+
+    if (window.pushToSupabase) {
+      window.pushToSupabase('tickets', t).catch(err => console.warn('[Envios Sync] Error actualizando ticket:', err));
+    }
+  }
+
+  // 3. Eliminar directamente en Supabase
   if (window.deleteFromSupabase) {
-    window.deleteFromSupabase('envios', envioId).catch(err => console.warn('[Envios Sync] Error al eliminar de tabla envios:', err));
+    try {
+      await window.deleteFromSupabase('envios', envioId);
+    } catch (err) {
+      console.warn('[Envios Sync] Error al eliminar de tabla envios:', err);
+    }
+  }
+
+  // 4. Cerrar modal de detalle de envío si estaba abierto y refrescar vistas
+  const envModal = document.getElementById('modal-detalle-envio-overlay');
+  if (envModal && (envModal.classList.contains('open') || envModal.style.display === 'flex')) {
+    if (typeof window.cerrarDetalleEnvio === 'function') window.cerrarDetalleEnvio();
   }
 
   window.renderEnvios();
+  if (typeof renderTickets === 'function') renderTickets();
+
+  const ticketModal = document.getElementById('modal-ticket-detalle-overlay');
+  if (t && ticketModal && (ticketModal.classList.contains('open') || ticketModal.style.display === 'flex') && typeof window.verDetalleTicket === 'function') {
+    window.verDetalleTicket(t.id);
+  }
+
   mostrarNotificacion('Guía de envío eliminada.', 'success');
+};
+
+// Visualiza el comprobante PDF de una orden o guía de envío
+window.visualizarPdfGuia = async function(ticketId, envioId) {
+  if (typeof document === 'undefined') return;
+
+  let envio = null;
+  const todos = typeof window.obtenerTodosLosEnvios === 'function' ? window.obtenerTodosLosEnvios() : [];
+  if (envioId) {
+    envio = todos.find(e => e.id === envioId);
+  }
+  if (!envio && ticketId) {
+    const tkts = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets : [];
+    const t = tkts.find(x => x.id === ticketId);
+    if (t && Array.isArray(t.envios)) {
+      envio = t.envios.find(e => e.id === envioId) || t.envios[0];
+    }
+  }
+
+  const showPdfData = (base64OrUrl) => {
+    if (!base64OrUrl) return false;
+    const str = String(base64OrUrl).trim();
+    if (str.startsWith('http://') || str.startsWith('https://')) {
+      window.open(str, '_blank');
+      return true;
+    }
+    let base64Pure = str;
+    if (str.startsWith('data:')) {
+      const parts = str.split(',');
+      base64Pure = parts[1] || '';
+    }
+    try {
+      const byteCharacters = atob(base64Pure);
+      const byteNumbers = new Array(byteCharacters.length);
+      for (let i = 0; i < byteCharacters.length; i++) {
+        byteNumbers[i] = byteCharacters.charCodeAt(i);
+      }
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: 'application/pdf' });
+      const fileURL = URL.createObjectURL(blob);
+      window.open(fileURL, '_blank');
+      return true;
+    } catch (e) {
+      console.error('Error decodificando Base64 de guía:', e);
+      window.open(str, '_blank');
+      return true;
+    }
+  };
+
+  if (envio && envio.pdfGuia) {
+    showPdfData(envio.pdfGuia);
+    return;
+  }
+
+  // Si no está en memoria, buscar en Supabase
+  if (window.supabaseClient && envioId) {
+    if (typeof mostrarNotificacion === 'function') {
+      mostrarNotificacion('Buscando comprobante de guía en la nube...', 'info');
+    }
+    try {
+      const { data, error } = await window.supabaseClient
+        .from('envios')
+        .select('pdf_guia')
+        .eq('id', envioId)
+        .maybeSingle();
+
+      if (!error && data && data.pdf_guia) {
+        showPdfData(data.pdf_guia);
+        return;
+      }
+    } catch (err) {
+      console.warn('Error consultando pdf_guia en supabase:', err);
+    }
+  }
+
+  // Fallback a ticket pdf_guia si existe
+  if (window.supabaseClient && ticketId) {
+    try {
+      const { data, error } = await window.supabaseClient
+        .from('tickets')
+        .select('pdf_guia')
+        .eq('id', ticketId)
+        .maybeSingle();
+
+      if (!error && data && data.pdf_guia) {
+        showPdfData(data.pdf_guia);
+        return;
+      }
+    } catch (err) {
+      console.warn('Error consultando ticket pdf_guia:', err);
+    }
+  }
+
+  if (typeof mostrarNotificacion === 'function') {
+    mostrarNotificacion('Esta orden de envío no tiene un archivo o comprobante PDF adjunto.', 'warning');
+  } else {
+    alert('Esta orden de envío no tiene un archivo o comprobante PDF adjunto.');
+  }
 };
 
 // Actualizar badge inmediatamente al cargar el script

@@ -760,6 +760,63 @@ function verDetalle(id) {
     }
   }
 
+  // Auto-reconciliación de maquinaria con el ticket vinculado o según o.equipo si existe desfase
+  try {
+    const resolver = (typeof window !== 'undefined' && window.resolverMaquinariaCompleta) ? window.resolverMaquinariaCompleta : (typeof resolverMaquinariaCompleta === 'function' ? resolverMaquinariaCompleta : null);
+    if (resolver) {
+      let targetEquipo = o.equipo || '';
+      let targetCliente = o.cliente || '';
+      if (o.soporte || o.ticket_id || o.ticket_folio) {
+        const allTkts = (typeof tickets !== 'undefined' && Array.isArray(tickets)) ? tickets : ((typeof window !== 'undefined' && Array.isArray(window.tickets)) ? window.tickets : []);
+        const refTkt = allTkts.find(t => t && (t.id === o.soporte || t.folio === o.soporte || (o.ticket_id && t.id === o.ticket_id) || (o.ticket_folio && t.folio === o.ticket_folio)));
+        if (refTkt && refTkt.equipo) {
+          targetEquipo = refTkt.equipo;
+          if (refTkt.cliente) targetCliente = refTkt.cliente;
+        }
+      }
+
+      if (targetEquipo) {
+        const resMaq = resolver(targetEquipo, targetCliente);
+        const matchEqOrd = String(o.equipo || '').match(/\[([A-Za-z0-9_-]+)\]/);
+        const idOrd = matchEqOrd ? matchEqOrd[1].toUpperCase() : '';
+        const idRes = resMaq.maquinariaId ? String(resMaq.maquinariaId).toUpperCase() : '';
+
+        let needsSync = false;
+        if (o.equipo !== targetEquipo) needsSync = true;
+        if (idRes && idOrd && idRes !== idOrd) needsSync = true;
+        if (idRes && o.maquinaria_id && String(o.maquinaria_id).toUpperCase() !== idRes) needsSync = true;
+        if (resMaq.modeloStr && o.modelo && o.modelo.trim() !== resMaq.modeloStr.trim()) needsSync = true;
+        if (!o.modelo && resMaq.modeloStr) needsSync = true;
+
+        if (needsSync) {
+          console.log(`[verDetalle] Sincronizando maquinaria desfasada de OS ${o.folio || o.id} -> ${targetEquipo}`);
+          o.equipo = targetEquipo;
+          if (resMaq.maquinariaId) o.maquinaria_id = resMaq.maquinariaId;
+          if (resMaq.modeloStr) o.modelo = resMaq.modeloStr;
+          if (resMaq.serieStr) o.serie = resMaq.serieStr;
+          if (resMaq.marcaStr) o.marca = resMaq.marcaStr;
+          if (resMaq.ecoStr) o.eco = resMaq.ecoStr;
+          if (typeof safeSetJSON === 'function' && typeof ordenes !== 'undefined') {
+            safeSetJSON('sapi_ordenes', ordenes);
+          }
+          if (window.pushToSupabase) {
+            window.pushToSupabase('ordenes', {
+              id: o.id,
+              equipo: o.equipo,
+              maquinaria_id: o.maquinaria_id,
+              modelo: o.modelo,
+              serie: o.serie,
+              marca: o.marca,
+              eco: o.eco
+            });
+          }
+        }
+      }
+    }
+  } catch (eSync) {
+    console.warn('[verDetalle] Error en auto-reconciliación de maquinaria:', eSync);
+  }
+
   const detalleTitleEl = document.getElementById('detalle-title');
   if (detalleTitleEl) {
     detalleTitleEl.textContent = `Orden ${o.folio || o.id.slice(0,8)}`;
@@ -1323,14 +1380,34 @@ function verDetalle(id) {
       'HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'
     };
 
+    // Si existe la función unificada de resolución de maquinaria, usarla preferentemente
+    const resolver = (typeof window !== 'undefined' && window.resolverMaquinariaCompleta) ? window.resolverMaquinariaCompleta : (typeof resolverMaquinariaCompleta === 'function' ? resolverMaquinariaCompleta : null);
+    if (resolver && ord.equipo) {
+      const res = resolver(ord.equipo, ord.cliente);
+      if (res && (res.maquinariaId || res.modeloStr)) {
+        let fMarca = res.marcaStr || '';
+        fMarca = MARCAS_RENDER[(fMarca || '').toUpperCase()] || fMarca || '—';
+        return {
+          marca: fMarca || '—',
+          modelo: res.modeloStr || ord.modelo || '—',
+          serie: res.serieStr || ord.serie || '—',
+          idInterno: res.maquinariaId ? `<span style="font-family:monospace; font-weight:700; color:var(--accent); background:rgba(232,130,12,0.1); padding:0.15rem 0.45rem; border-radius:4px; border:1px solid rgba(232,130,12,0.25);">${res.maquinariaId}</span>` : '—'
+        };
+      }
+    }
+
     let rawModelo = ord.modelo || '';
     let rawMarca = ord.marca || (ord.equipo ? ord.equipo.split(' ')[0] : '');
     let rawSerie = ord.serie || '';
     let extractedId = '';
 
+    const matchEq = String(ord.equipo || '').match(/\[([A-Za-z0-9_-]+)\]/);
+    if (matchEq) {
+      extractedId = matchEq[1].trim();
+    }
     const matchMod = String(rawModelo).match(/^\s*\[([A-Za-z0-9_-]+)\]\s*(.*)$/);
     if (matchMod) {
-      extractedId = matchMod[1];
+      if (!extractedId) extractedId = matchMod[1];
       rawModelo = matchMod[2].trim();
     }
     const matchMarca = String(rawMarca).match(/^\s*\[([A-Za-z0-9_-]+)\]\s*$/);
@@ -1340,7 +1417,7 @@ function verDetalle(id) {
     }
 
     let maq = null;
-    const targetId = ord.maquinaria_id || extractedId;
+    const targetId = extractedId || ord.maquinaria_id;
     if (targetId) {
       maq = (typeof maquinariaDb !== 'undefined' && Array.isArray(maquinariaDb)) ? maquinariaDb.find(m => m && (m.id === targetId || m.idInterno === targetId)) : null;
       if (!maq && typeof clientesDb !== 'undefined' && Array.isArray(clientesDb)) {

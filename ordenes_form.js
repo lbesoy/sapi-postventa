@@ -675,21 +675,30 @@ function onSoporteChange() {
       
       const comboEquipo = document.getElementById('f-equipo');
       if (comboEquipo && t.equipo && (!editandoId || !comboEquipo.value)) {
+        const resolver = (typeof window !== 'undefined' && window.resolverMaquinariaCompleta) ? window.resolverMaquinariaCompleta : (typeof resolverMaquinariaCompleta === 'function' ? resolverMaquinariaCompleta : null);
+        const resTkt = resolver ? resolver(t.equipo, t.cliente) : null;
+        const parsedSerie = resTkt?.serieStr || (t.equipo.includes('(SN: ') ? t.equipo.split('(SN: ')[1].replace(')', '').trim() : '');
+        const parsedModelo = resTkt?.modeloStr || t.equipo.split('(SN:')[0].trim();
+        const parsedMarca = resTkt?.marcaStr || '';
+        const parsedEco = resTkt?.ecoStr || '';
+
         if (!Array.from(comboEquipo.options).some(o => o.value === t.equipo)) {
            const opt = document.createElement('option');
            opt.value = t.equipo;
            opt.textContent = `${t.equipo} (Del Ticket)`;
-           let parsedSerie = '';
-           if (t.equipo.includes('(SN: ')) {
-             parsedSerie = t.equipo.split('(SN: ')[1].replace(')', '').trim();
-           }
            opt.setAttribute('data-serie', parsedSerie);
-           opt.setAttribute('data-modelo', t.equipo.split('(SN:')[0].trim());
+           opt.setAttribute('data-modelo', parsedModelo);
+           opt.setAttribute('data-marca', parsedMarca);
+           opt.setAttribute('data-eco', parsedEco);
            opt.setAttribute('data-ubicacion', t.sitio || '');
            comboEquipo.appendChild(opt);
         }
         comboEquipo.value = t.equipo;
         if (typeof onEquipoOrdenChange === 'function') onEquipoOrdenChange();
+
+        if (parsedModelo && document.getElementById('f-modelo')) document.getElementById('f-modelo').value = parsedModelo;
+        if (parsedSerie && document.getElementById('f-serie')) document.getElementById('f-serie').value = parsedSerie;
+        if (parsedEco && document.getElementById('f-eco')) document.getElementById('f-eco').value = parsedEco;
         
         // Si f-ubicacion sigue vacío, llenarlo con el sitio del ticket si existe
         const inUbicacion = document.getElementById('f-ubicacion');
@@ -891,6 +900,9 @@ async function guardarOrden(e) {
   let maquinariaId = null;
   const MARCAS_RENDER = {'ETP':'ESSER TWIN PIPES','BCR':'BCR','PTZ':'PUTZMEISTER','SCH':'SCHWING','CIF':'CIFA','MTM':'MTM','MCN':'MCNELIUS','LON':'LONDON','CAS':'CASAGRANDE','OTM':'OTRAS MARCAS','CNF':'CONFORMS','TFB':'TEUFELBERGER','RBC':'REBEL CRUSHER','RBM':'RUBBLE MASTER','FIO':'FIORI','EVE':'EVERDIGM','POR':'PORTAFILL','SIM':'SIMEM','TUR':'TURBOSOL','MBC':'MB CUCHARAS','DOR':'DORNER','KNK':'KINGKONG','HYU':'HYUNDAI EVERDIGM','HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'};
   const matchMaquina = (m, name) => {
+    if (typeof window !== 'undefined' && typeof window.matchMaquinaHelper === 'function') {
+      return window.matchMaquinaHelper(m, name);
+    }
     const cleanId = m.idInterno || m.id || '';
     const isUUID = cleanId && cleanId.length > 30 && cleanId.includes('-');
     const idDisplay = (cleanId && !isUUID) ? `[${cleanId}] ` : '';
@@ -898,6 +910,8 @@ async function guardarOrden(e) {
     const mName = `${idDisplay}${mFullName} ${m.modelo || ''} (SN: ${m.serie || ''})`.trim();
     return name === mName || name === cleanId || name === m.serie;
   };
+
+  const resolverMaq = (typeof window !== 'undefined' && window.resolverMaquinariaCompleta) ? window.resolverMaquinariaCompleta : (typeof resolverMaquinariaCompleta === 'function' ? resolverMaquinariaCompleta : null);
 
   if (chips.length > 0) {
     const marcasArr = [];
@@ -913,12 +927,26 @@ async function guardarOrden(e) {
       if (maq) {
         if (maq.marca) marcasArr.push(maq.marca);
         if (!maquinariaId) maquinariaId = maq.id || maq.idInterno || null;
+      } else if (resolverMaq) {
+        const resChip = resolverMaq(cName, document.getElementById('f-cliente')?.value);
+        if (resChip.marcaStr) marcasArr.push(resChip.marcaStr);
+        if (!maquinariaId && resChip.maquinariaId) maquinariaId = resChip.maquinariaId;
       }
     });
     marcasVal = [...new Set(marcasArr)].join(', ');
   } else {
     marcasVal = document.getElementById('f-equipo')?.options[document.getElementById('f-equipo')?.selectedIndex]?.getAttribute('data-marca') || '';
     maquinariaId = oVieja ? oVieja.maquinaria_id : null;
+  }
+
+  // Si tenemos equipoVal (ej. [FI26032] Fiori DB460), resolverlo siempre para garantizar correspondencia exacta
+  let resolvedMaqInfo = null;
+  if (resolverMaq && equipoVal && equipoVal !== 'General / No especificada') {
+    resolvedMaqInfo = resolverMaq(equipoVal, document.getElementById('f-cliente')?.value);
+    if (resolvedMaqInfo) {
+      if (resolvedMaqInfo.maquinariaId) maquinariaId = resolvedMaqInfo.maquinariaId;
+      if (!marcasVal && resolvedMaqInfo.marcaStr) marcasVal = resolvedMaqInfo.marcaStr;
+    }
   }
 
   const autorActual = (typeof window.getCurrentUserDisplayName === 'function')
@@ -943,14 +971,14 @@ async function guardarOrden(e) {
     ubicacion: document.getElementById('f-ubicacion').value.trim(),
     ubicacion_sitio: document.getElementById('f-ubicacion-sitio').value.trim(),
     operador: document.getElementById('f-operador').value.trim(),
-    eco: document.getElementById('f-eco').value.trim(),
+    eco: document.getElementById('f-eco').value.trim() || resolvedMaqInfo?.ecoStr || '',
     horometro: document.getElementById('f-horometro').value.trim(),
     horometro_real: document.getElementById('f-horometro-real').value.trim(),
     equipo: equipoVal,
     marca: marcasVal,
     maquinaria_id: maquinariaId,
-    modelo: document.getElementById('f-modelo').value.trim(),
-    serie: document.getElementById('f-serie').value.trim(),
+    modelo: document.getElementById('f-modelo').value.trim() || resolvedMaqInfo?.modeloStr || '',
+    serie: document.getElementById('f-serie').value.trim() || resolvedMaqInfo?.serieStr || '',
     tecnico: tecnicosSeleccionados.join(', '),
     tecnicosAsignados: tecnicosSeleccionados,
     creadoPor: autorCreador,

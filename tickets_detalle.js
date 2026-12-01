@@ -3788,7 +3788,66 @@ function verDetalleTicket(id) {
   }
 
   const assocOrder = window.obtenerOrdenAsociadaTicket(t);
+  if (assocOrder && t.equipo && t.equipo !== 'Otra / No registrada') {
+    const maqRes = (typeof window.resolverMaquinariaCompleta === 'function')
+      ? window.resolverMaquinariaCompleta(t.equipo, t.cliente)
+      : null;
+    if (maqRes) {
+      let ordMod = false;
+      if (assocOrder.equipo !== t.equipo) {
+        assocOrder.equipo = t.equipo;
+        ordMod = true;
+      }
+      if (maqRes.maquinariaId && assocOrder.maquinaria_id !== maqRes.maquinariaId) {
+        assocOrder.maquinaria_id = maqRes.maquinariaId;
+        ordMod = true;
+      }
+      if (maqRes.modeloStr && assocOrder.modelo !== maqRes.modeloStr) {
+        assocOrder.modelo = maqRes.modeloStr;
+        ordMod = true;
+      }
+      if (maqRes.serieStr && assocOrder.serie !== maqRes.serieStr) {
+        assocOrder.serie = maqRes.serieStr;
+        ordMod = true;
+      }
+      if (maqRes.marcaStr && assocOrder.marca !== maqRes.marcaStr) {
+        assocOrder.marca = maqRes.marcaStr;
+        ordMod = true;
+      }
+      if (maqRes.ecoStr && assocOrder.eco !== maqRes.ecoStr) {
+        assocOrder.eco = maqRes.ecoStr;
+        ordMod = true;
+      }
+      if (ordMod) {
+        assocOrder._synced = false;
+        if (typeof safeSetJSON === 'function' && typeof ordenes !== 'undefined') {
+          safeSetJSON('sapi_ordenes', ordenes);
+        }
+        if (window.supabaseClient) {
+          window.pushToSupabase('ordenes', assocOrder).catch(() => {});
+        }
+      }
+    }
+  }
   const parentTicket = !assocOrder ? (typeof window.obtenerTicketPadre === 'function' ? window.obtenerTicketPadre(t) : null) : null;
+  const enviosVinculados = typeof window.obtenerEnviosVinculadosATicket === 'function'
+    ? window.obtenerEnviosVinculadosATicket(t)
+    : ((Array.isArray(t.envios) && t.envios.length > 0) ? t.envios : []);
+  const esServicioEnCampo = (typeof window !== 'undefined' && typeof window.esTicketDeServicioEnCampo === 'function')
+    ? window.esTicketDeServicioEnCampo(t)
+    : (function() {
+        const cat = String(t.categoria || '').toLowerCase();
+        return cat.includes('servicio') || cat.includes('mantenimiento') || cat.includes('puesta en marcha') || cat.includes('inspeccion') || cat.includes('reparacion');
+      })();
+  const esTicketRefaccion = (function() {
+    if (esServicioEnCampo) return false;
+    const cat = String(t.categoria || '').toLowerCase();
+    const hasParts = Array.isArray(t.refaccionesSeleccionadas) && t.refaccionesSeleccionadas.length > 0;
+    const isSubA = t.folio && String(t.folio).endsWith('-A');
+    const hasGuia = !!(t.guiaPedido && String(t.guiaPedido).trim());
+    const hasPedido = !!(t.pedidoSAP && String(t.pedidoSAP).trim() && String(t.pedidoSAP).trim() !== '-');
+    return cat.includes('refacci') || cat.includes('garant') || hasParts || isSubA || hasGuia || hasPedido || enviosVinculados.length > 0;
+  })();
   const isSuperadmin = safeEsUsuarioSuperadmin();
   const isStaffAdmin = isSuperadmin || (typeof currentSession !== 'undefined' && currentSession && ['superadmin', 'admin', 'supervisor'].includes(String(currentSession.viewMode || currentSession.realRol || currentSession.rol || '').toLowerCase().trim()));
   const isClientView = ['empresa', 'cliente', 'cliente-consultor'].includes(window.currentSession?.viewMode);
@@ -3856,7 +3915,7 @@ function verDetalleTicket(id) {
         </button>
       </div>
     </div>
-    ` : (isStaffAdmin ? `
+    ` : (isStaffAdmin && esServicioEnCampo && !esTicketRefaccion ? `
     <div class="detalle-section" style="background: rgba(37, 99, 235, 0.04); border: 1px dashed rgba(37, 99, 235, 0.35); border-radius: 8px; padding: 0.75rem 1.1rem; margin-bottom: 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
       <div style="display: flex; align-items: center; gap: 0.65rem;">
         <div style="width: 32px; height: 32px; border-radius: 6px; background: rgba(37, 99, 235, 0.12); color: #2563eb; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
@@ -3874,11 +3933,92 @@ function verDetalleTicket(id) {
       </div>
     </div>
     ` : ''))}
+
+    <!-- Banners de Guías de Envío y Paquetería Vinculadas -->
+    ${enviosVinculados.length > 0 ? enviosVinculados.map(env => {
+      const trackingUrl = env.urlRastreo || (window.obtenerUrlRastreoPaqueteria ? window.obtenerUrlRastreoPaqueteria(env.paqueteria, env.guiaPedido) : '');
+      const isEntregado = env.llego || env.estatus === 'Entregado';
+      const isTransito = env.estatus === 'En Tránsito' || (!isEntregado && env.guiaPedido);
+      const statusColor = isEntregado ? '#10b981' : (isTransito ? '#0ea5e9' : '#eab308');
+      const statusBg = isEntregado ? 'rgba(16, 185, 129, 0.12)' : (isTransito ? 'rgba(14, 165, 233, 0.12)' : 'rgba(234, 179, 8, 0.12)');
+      const statusBorder = isEntregado ? 'rgba(16, 185, 129, 0.3)' : (isTransito ? 'rgba(14, 165, 233, 0.3)' : 'rgba(234, 179, 8, 0.3)');
+      const statusLabel = isEntregado ? 'Entregado' : (isTransito ? 'En Tránsito' : 'En Preparación');
+      const partsCount = (env.parts || []).length;
+
+      return `
+      <div class="detalle-section" style="background: linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(14, 165, 233, 0.04) 100%); border: 1px solid rgba(16, 185, 129, 0.3); border-radius: 8px; padding: 0.85rem 1.1rem; margin-bottom: 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.75rem;">
+          <div style="width: 38px; height: 38px; border-radius: 8px; background: rgba(16, 185, 129, 0.15); color: #10b981; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <i data-lucide="truck" style="width: 20px; height: 20px;"></i>
+          </div>
+          <div>
+            <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; color: #10b981; display: flex; align-items: center; gap: 6px;">
+              <span>Guía de Envío / Paquetería Vinculada</span>
+              <span class="badge" style="font-size: 0.68rem; background: ${statusBg}; color: ${statusColor}; border: 1px solid ${statusBorder}; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${statusLabel}</span>
+            </div>
+            <div style="font-size: 1rem; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px; margin-top: 2px; flex-wrap: wrap;">
+              ${env.folio ? `<span style="font-family: monospace; font-size: 0.95rem; font-weight: 800; color: var(--accent); background: rgba(234, 88, 12, 0.1); border: 1px solid rgba(234, 88, 12, 0.3); padding: 2px 7px; border-radius: 5px;">${env.folio}</span>` : ''}
+              <span style="color: var(--orange); font-weight: 800;">${env.paqueteria || 'Por Definir'}</span>
+              <span style="font-family: monospace; font-size: 1.05rem; letter-spacing: 0.5px; background: var(--bg-card); padding: 2px 8px; border-radius: 5px; border: 1px solid var(--border);">${env.guiaPedido || 'Sin número de guía'}</span>
+              ${partsCount > 0 ? `<span class="badge" style="font-size: 0.7rem; background: var(--bg-card); border: 1px solid var(--border);"><i data-lucide="package" style="width:11px;height:11px;display:inline-block;vertical-align:middle;margin-right:3px;"></i>${partsCount} refacción${partsCount > 1 ? 'es' : ''}</span>` : ''}
+            </div>
+            <div style="font-size: 0.75rem; color: var(--text-secondary); margin-top: 3px; display: flex; gap: 10px; flex-wrap: wrap;">
+              ${env.fechaEnvio ? `<span><i data-lucide="calendar" style="width:11px;height:11px;display:inline-block;vertical-align:middle;margin-right:2px;"></i>Envío: ${env.fechaEnvio}</span>` : ''}
+              ${env.fechaLlegada || env.fechaEntrega ? `<span><i data-lucide="clock" style="width:11px;height:11px;display:inline-block;vertical-align:middle;margin-right:2px;"></i>${isEntregado ? 'Llegada' : 'Est. Entrega'}: ${env.fechaLlegada || env.fechaEntrega}</span>` : ''}
+              ${env.responsable ? `<span><i data-lucide="user" style="width:11px;height:11px;display:inline-block;vertical-align:middle;margin-right:2px;"></i>Resp: ${env.responsable}</span>` : ''}
+            </div>
+          </div>
+        </div>
+        <div style="display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+          <button type="button" class="btn-primary" onclick="window.abrirDetalleEnvio('${env.id}')" style="display: inline-flex; align-items: center; gap: 6px; padding: 0.45rem 0.9rem; font-size: 0.82rem; font-weight: 600; cursor: pointer; border-radius: 6px; background: #10b981; color: #ffffff; border: none; box-shadow: 0 2px 6px rgba(16,185,129,0.25);">
+            <i data-lucide="eye" style="width: 14px; height: 14px;"></i> Ver Guía / Envío
+          </button>
+          ${trackingUrl ? `
+            <a href="${trackingUrl}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="display: inline-flex; align-items: center; gap: 6px; padding: 0.45rem 0.85rem; font-size: 0.82rem; font-weight: 600; text-decoration: none; border-radius: 6px; border: 1px solid rgba(14, 165, 233, 0.4); color: #0ea5e9; background: rgba(14, 165, 233, 0.08);">
+              <i data-lucide="external-link" style="width: 14px; height: 14px;"></i> Rastrear en ${env.paqueteria}
+            </a>
+          ` : ''}
+          ${env.pdfGuia ? `
+            <button type="button" class="btn-secondary" onclick="window.visualizarPdfGuia('${t.id}', '${env.id}')" style="display: inline-flex; align-items: center; gap: 6px; padding: 0.45rem 0.8rem; font-size: 0.82rem; font-weight: 600; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-primary); cursor: pointer;" title="Ver Comprobante PDF de Guía">
+              <i data-lucide="file-text" style="width: 14px; height: 14px; color: var(--accent);"></i> PDF Guía
+            </button>
+          ` : ''}
+          ${isStaffAdmin ? `
+            <button type="button" class="btn-secondary" onclick="window.abrirModalNuevoEnvio('${t.id}', '${env.id}')" style="display: inline-flex; align-items: center; gap: 5px; padding: 0.45rem 0.75rem; font-size: 0.82rem; font-weight: 600; border-radius: 6px; border: 1px solid var(--border); background: var(--bg-card); color: var(--text-secondary); cursor: pointer;" title="Editar Envío">
+              <i data-lucide="pencil" style="width: 13px; height: 13px;"></i>
+            </button>
+          ` : ''}
+        </div>
+      </div>`;
+    }).join('') : (esTicketRefaccion && isStaffAdmin ? `
+      <div class="detalle-section" style="background: rgba(16, 185, 129, 0.04); border: 1px dashed rgba(16, 185, 129, 0.35); border-radius: 8px; padding: 0.75rem 1.1rem; margin-bottom: 1rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap;">
+        <div style="display: flex; align-items: center; gap: 0.65rem;">
+          <div style="width: 32px; height: 32px; border-radius: 6px; background: rgba(16, 185, 129, 0.12); color: #10b981; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
+            <i data-lucide="truck" style="width: 16px; height: 16px;"></i>
+          </div>
+          <div>
+            <div style="font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.5px; font-weight: 700; color: #10b981;">Sin Guía de Envío Registrada</div>
+            <div style="font-size: 0.82rem; color: var(--text-secondary);">Este ticket de refacciones no cuenta con una orden o guía de paquetería vinculada.</div>
+          </div>
+        </div>
+        <div>
+          <button type="button" class="btn-primary" onclick="window.abrirModalNuevoEnvio('${t.id}')" style="display: inline-flex; align-items: center; gap: 6px; padding: 0.4rem 0.85rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; border-radius: 6px; background: #10b981; color: #ffffff; border: none; box-shadow: 0 2px 6px rgba(16,185,129,0.25);">
+            <i data-lucide="package-plus" style="width: 14px; height: 14px;"></i> Registrar Guía de Envío
+          </button>
+        </div>
+      </div>
+    ` : '')}
+
     <div class="detalle-section">
       <div class="detalle-section-title">Datos del Ticket</div>
       <div class="detalle-grid">
         ${field('Folio', t.folio)}
         ${assocOrder ? field('Orden de Servicio', `<a href="javascript:void(0)" onclick="window.verOrdenDesdeTicket('${assocOrder.id}')" style="color:#2563eb; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:4px;"><i data-lucide="file-text" style="width:13px;height:13px;"></i> ${assocOrder.folio || assocOrder.id} <i data-lucide="external-link" style="width:11px;height:11px;"></i></a>`) : (parentTicket ? field('Ticket Origen', `<a href="javascript:void(0)" onclick="verDetalleTicket('${parentTicket.id}')" style="color:#ea580c; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:4px;"><i data-lucide="ticket" style="width:13px;height:13px;"></i> ${parentTicket.folio || parentTicket.id} <i data-lucide="external-link" style="width:11px;height:11px;"></i></a>`) : '')}
+        ${enviosVinculados.length > 0 ? field('Guía(s) de Envío', enviosVinculados.map(e => `
+          <a href="javascript:void(0)" onclick="window.abrirDetalleEnvio('${e.id}')" style="color:#10b981; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:4px; margin-bottom:2px;" title="Ver detalle de guía">
+            <i data-lucide="truck" style="width:13px;height:13px;"></i> ${e.paqueteria}: ${e.guiaPedido || 'Ver Envío'} <i data-lucide="external-link" style="width:11px;height:11px;"></i>
+          </a>
+        `).join('<br>')) : (esTicketRefaccion ? field('Guía de Envío', `<span style="color:var(--text-muted); font-size:0.8rem;">Sin registrar</span> ${isStaffAdmin ? `<button type="button" onclick="window.abrirModalNuevoEnvio('${t.id}')" class="btn-secondary" style="padding:1px 6px; font-size:0.72rem; margin-left:6px; cursor:pointer; display:inline-flex; align-items:center; gap:2px;"><i data-lucide="plus" style="width:10px;height:10px;"></i> Registrar</button>` : ''}`) : '')}
         ${field('Fecha Creación', formatFechaHoraAmigable(t.fechaCreacion || t.fecha))}
         ${field('Última Modificación', formatFechaHoraAmigable(window.getTicketFechaModificacion ? window.getTicketFechaModificacion(t) : (t.fechaModificacion || t.fechaCreacion || t.fecha)))}
         ${field('Modificado por', window.getTicketModificadoPor ? window.getTicketModificadoPor(t) : (t.modificadoPor || t.creadoPor || '—'))}
@@ -4273,6 +4413,112 @@ function verDetalleTicket(id) {
     </div>
     ` : ''}
 
+    <!-- Sección de Guías de Envío y Rastreo de Paquetería -->
+    ${(enviosVinculados.length > 0 || esTicketRefaccion) ? `
+    <div class="detalle-section" id="section-detalle-envios-${t.id}" style="border: 1px solid var(--border); border-radius: 8px; padding: 1rem; margin-bottom: 1rem; background: var(--bg-hover);">
+      <div class="detalle-section-title" style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.75rem; color: #10b981; border-bottom: 1px solid var(--border); padding-bottom: 0.5rem;">
+        <span style="display: flex; align-items: center; gap: 0.5rem; font-weight: 700; font-size: 0.95rem;">
+          <i data-lucide="truck" style="width: 18px; height: 18px;"></i> Guías de Envío y Despacho ${enviosVinculados.length > 0 ? `(${enviosVinculados.length})` : ''}
+        </span>
+        ${isStaffAdmin ? `
+          <button type="button" class="btn-secondary" onclick="window.abrirModalNuevoEnvio('${t.id}')" style="font-size:0.78rem; padding:3px 9px; display:inline-flex; align-items:center; gap:4px; color:#10b981; border-color:rgba(16,185,129,0.35); background:rgba(16,185,129,0.08); font-weight:600; cursor:pointer; border-radius:5px;">
+            <i data-lucide="package-plus" style="width:13px;height:13px;"></i> ${enviosVinculados.length > 0 ? '+ Agregar Otra Guía' : '+ Registrar Guía'}
+          </button>
+        ` : ''}
+      </div>
+
+      ${enviosVinculados.length > 0 ? `
+        <div style="display: flex; flex-direction: column; gap: 0.85rem;">
+          ${enviosVinculados.map(env => {
+            const trackingUrl = env.urlRastreo || (window.obtenerUrlRastreoPaqueteria ? window.obtenerUrlRastreoPaqueteria(env.paqueteria, env.guiaPedido) : '');
+            const isEntregado = env.llego || env.estatus === 'Entregado';
+            const isTransito = env.estatus === 'En Tránsito' || (!isEntregado && env.guiaPedido);
+            const statusColor = isEntregado ? '#10b981' : (isTransito ? '#0ea5e9' : '#eab308');
+            const statusBg = isEntregado ? 'rgba(16, 185, 129, 0.12)' : (isTransito ? 'rgba(14, 165, 233, 0.12)' : 'rgba(234, 179, 8, 0.12)');
+            const statusBorder = isEntregado ? 'rgba(16, 185, 129, 0.3)' : (isTransito ? 'rgba(14, 165, 233, 0.3)' : 'rgba(234, 179, 8, 0.3)');
+            const statusLabel = isEntregado ? 'Entregado' : (isTransito ? 'En Tránsito' : 'En Preparación');
+            const parts = env.parts || [];
+
+            return `
+            <div style="background: var(--bg-card); border: 1px solid var(--border); border-radius: 8px; padding: 0.85rem 1rem; box-shadow: var(--shadow-sm);">
+              <!-- Top bar de la guía -->
+              <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.65rem;">
+                <div style="display: flex; align-items: center; gap: 0.5rem;">
+                  <span style="font-weight: 800; color: var(--orange); font-size: 0.95rem;">${env.paqueteria || 'Paquetería'}</span>
+                  <span style="font-family: monospace; font-weight: 700; color: var(--text-primary); font-size: 1rem; background: var(--bg-body); padding: 2px 8px; border-radius: 4px; border: 1px solid var(--border);">${env.guiaPedido || 'Sin guía'}</span>
+                  <span class="badge" style="background: ${statusBg}; color: ${statusColor}; border: 1px solid ${statusBorder}; font-size: 0.72rem; font-weight: 700;">${statusLabel}</span>
+                </div>
+                <div style="display: flex; align-items: center; gap: 0.4rem;">
+                  <button type="button" class="btn-primary" onclick="window.abrirDetalleEnvio('${env.id}')" style="display: inline-flex; align-items: center; gap: 4px; padding: 0.35rem 0.75rem; font-size: 0.78rem; font-weight: 600; border-radius: 5px; background: #10b981; color: #fff; border: none; cursor: pointer; box-shadow: 0 2px 6px rgba(16,185,129,0.25);">
+                    <i data-lucide="eye" style="width: 13px; height: 13px;"></i> Ver Guía / Envío
+                  </button>
+                  ${trackingUrl ? `
+                    <a href="${trackingUrl}" target="_blank" rel="noopener noreferrer" class="btn-secondary" style="display: inline-flex; align-items: center; gap: 4px; padding: 0.35rem 0.75rem; font-size: 0.78rem; font-weight: 600; text-decoration: none; border-radius: 5px; border: 1px solid rgba(14, 165, 233, 0.4); color: #0ea5e9; background: rgba(14, 165, 233, 0.08);">
+                      <i data-lucide="external-link" style="width: 13px; height: 13px;"></i> Rastrear
+                    </a>
+                  ` : ''}
+                  ${env.pdfGuia ? `
+                    <button type="button" class="btn-secondary" onclick="window.visualizarPdfGuia('${t.id}', '${env.id}')" style="display: inline-flex; align-items: center; gap: 4px; padding: 0.35rem 0.7rem; font-size: 0.78rem; font-weight: 600; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-body); cursor: pointer;" title="Ver Comprobante">
+                      <i data-lucide="file-text" style="width: 13px; height: 13px; color: var(--accent);"></i> PDF
+                    </button>
+                  ` : ''}
+                  ${isStaffAdmin ? `
+                    <button type="button" class="btn-secondary" onclick="window.abrirModalNuevoEnvio('${t.id}', '${env.id}')" style="display: inline-flex; align-items: center; gap: 4px; padding: 0.35rem 0.65rem; font-size: 0.78rem; font-weight: 600; border-radius: 5px; border: 1px solid var(--border); background: var(--bg-body); cursor: pointer;" title="Editar Guía">
+                      <i data-lucide="pencil" style="width: 12px; height: 12px;"></i>
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+
+              <!-- Metadata rápida -->
+              <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 0.5rem; font-size: 0.8rem; background: var(--bg-body); padding: 0.55rem 0.8rem; border-radius: 6px; border: 1px solid var(--border); margin-bottom: 0.65rem;">
+                <div><span style="color: var(--text-muted); font-size: 0.72rem; text-transform: uppercase; font-weight: 600; display: block;">Fecha Envío</span><strong>${env.fechaEnvio || env.fechaPedido || '—'}</strong></div>
+                <div><span style="color: var(--text-muted); font-size: 0.72rem; text-transform: uppercase; font-weight: 600; display: block;">${isEntregado ? 'Fecha Llegada' : 'Est. Entrega'}</span><strong style="color: ${isEntregado ? '#10b981' : 'var(--text-primary)'};">${env.fechaLlegada || env.fechaEntrega || '—'}</strong></div>
+                <div><span style="color: var(--text-muted); font-size: 0.72rem; text-transform: uppercase; font-weight: 600; display: block;">Destino / Sitio</span><span>${env.sitio || t.sitio || 'General'}</span></div>
+                <div><span style="color: var(--text-muted); font-size: 0.72rem; text-transform: uppercase; font-weight: 600; display: block;">Responsable</span><span>${env.responsable || t.responsableEnvio || '—'}</span></div>
+              </div>
+
+              <!-- Refacciones en esta guía -->
+              ${parts.length > 0 ? `
+                <div style="font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); margin-bottom: 0.35rem; display: flex; align-items: center; gap: 4px;">
+                  <i data-lucide="layers" style="width: 12px; height: 12px;"></i> Refacciones asignadas a esta guía (${parts.length}):
+                </div>
+                <div style="display: flex; flex-direction: column; gap: 0.3rem;">
+                  ${parts.map(p => `
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.8rem; background: var(--bg-body); padding: 0.35rem 0.65rem; border-radius: 5px; border: 1px solid var(--border);">
+                      <div>
+                        <strong style="color: var(--accent); margin-right: 4px;">${p.cantidad || 1}x</strong>
+                        <span style="font-weight: 500; color: var(--text-primary);">${p.descripcion || p.nombre || 'Pieza'}</span>
+                        ${p.clave || p.codigo ? `<span style="color: var(--text-muted); font-family: monospace; font-size: 0.75rem; margin-left: 4px;">(${p.clave || p.codigo})</span>` : ''}
+                      </div>
+                      <span class="badge badge-${isEntregado ? 'completado' : 'proceso'}" style="font-size: 0.68rem; padding: 2px 6px;">
+                        ${isEntregado ? 'Entregada' : 'En Tránsito'}
+                      </span>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : (env.ticketAsunto || env.notas ? `
+                <div style="font-size: 0.8rem; color: var(--text-secondary); background: var(--bg-body); padding: 0.4rem 0.65rem; border-radius: 5px; border: 1px solid var(--border);">
+                  <strong>Contenido:</strong> ${env.ticketAsunto || env.notas}
+                </div>
+              ` : '')}
+            </div>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div style="text-align: center; padding: 1rem 0.5rem; color: var(--text-muted); font-size: 0.85rem;">
+          <p style="margin: 0 0 0.5rem 0;">No se ha registrado ninguna orden o guía de envío para las refacciones de este ticket.</p>
+          ${isStaffAdmin ? `
+            <button type="button" class="btn-primary" onclick="window.abrirModalNuevoEnvio('${t.id}')" style="display: inline-flex; align-items: center; gap: 6px; padding: 0.4rem 0.85rem; font-size: 0.8rem; font-weight: 600; cursor: pointer; border-radius: 6px; background: #10b981; color: #ffffff; border: none; box-shadow: 0 2px 6px rgba(16,185,129,0.25);">
+              <i data-lucide="package-plus" style="width: 14px; height: 14px;"></i> Registrar Guía de Envío
+            </button>
+          ` : ''}
+        </div>
+      `}
+    </div>
+    ` : ''}
+
     ${window.renderComentariosInternosHtml(t)}
 
     <div style="display:flex; justify-content:center; gap: 4px; height: 35px; width: 100%; max-width: 320px; margin: 2rem auto 0.5rem auto; opacity: 0.2; color: var(--text-primary);">
@@ -4291,13 +4537,22 @@ function verDetalleTicket(id) {
     <div class="form-actions" style="border-top:2px dashed var(--border);padding-top:1rem;margin-top:0.5rem; justify-content:center; gap:0.5rem; flex-wrap:wrap;">
       <button class="btn-secondary" onclick="cerrarDetalleTicket()">Cerrar Vista</button>
       <button class="btn-primary" onclick="cerrarDetalleTicket();editarTicket('${t.id}')"><i data-lucide="pencil" style="width:16px;height:16px;"></i> Editar</button>
+      ${enviosVinculados.length > 0 ? `
+        <button class="btn-secondary" style="border-color:#10b981; color:#10b981;" onclick="window.abrirDetalleEnvio('${enviosVinculados[0].id}')">
+          <i data-lucide="truck" style="width:16px;height:16px;margin-right:4px;"></i> Ver Guía de Envío
+        </button>
+      ` : (esTicketRefaccion && isStaffAdmin ? `
+        <button class="btn-secondary" style="border-color:#10b981; color:#10b981;" onclick="window.abrirModalNuevoEnvio('${t.id}')">
+          <i data-lucide="truck" style="width:16px;height:16px;margin-right:4px;"></i> Generar Guía de Envío
+        </button>
+      ` : '')}
       ${isStaffAdmin ? `
         ${isSuperadmin ? `
         <button class="btn-secondary" style="border-color:var(--accent); color:var(--accent);" onclick="forzarEstadoTicket('${t.id}')">
           <i data-lucide="zap" style="width:16px;height:16px;margin-right:4px;"></i> Forzar Estado
         </button>
         ` : ''}
-        ${!assocOrder ? `
+        ${(!assocOrder && esServicioEnCampo && !esTicketRefaccion) ? `
           <button class="btn-secondary" style="border-color:#2563eb; color:#2563eb;" onclick="forzarCrearOrdenServicio('${t.id}')">
             <i data-lucide="file-plus" style="width:16px;height:16px;margin-right:4px;"></i> Generar Orden de Servicio
           </button>
@@ -4994,57 +5249,15 @@ async function cerrarCotizacionTicket(id) {
         let maquinariaId = null;
 
         if (t.equipo) {
-          const MARCAS_RENDER = {'ETP':'ESSER TWIN PIPES','BCR':'BCR','PTZ':'PUTZMEISTER','SCH':'SCHWING','CIF':'CIFA','MTM':'MTM','MCN':'MCNELIUS','LON':'LONDON','CAS':'CASAGRANDE','OTM':'OTRAS MARCAS','CNF':'CONFORMS','TFB':'TEUFELBERGER','RBC':'REBEL CRUSHER','RBM':'RUBBLE MASTER','FIO':'FIORI','EVE':'EVERDIGM','POR':'PORTAFILL','SIM':'SIMEM','TUR':'TURBOSOL','MBC':'MB CUCHARAS','DOR':'DORNER','KNK':'KINGKONG','HYU':'HYUNDAI EVERDIGM','HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'};
-          
-          const matchMaquina = (m) => {
-            const cleanId = m.idInterno || m.id || '';
-            if (!cleanId) return false;
-            const isUUID = cleanId && cleanId.length > 30 && cleanId.includes('-');
-            const idDisplay = (cleanId && !isUUID) ? `[${cleanId}] ` : '';
-            const mFullName = MARCAS_RENDER[(m.marca || '').toUpperCase()] || m.marca || '';
-            const mName = `${idDisplay}${mFullName} ${m.modelo || ''} (SN: ${m.serie || ''})`.trim();
-            
-            const equipoString = t.equipo || '';
-            const names = equipoString.split(',').map(n => n.trim()).filter(Boolean);
-            
-            return names.some(name => {
-              return (
-                name === mName ||
-                name === cleanId ||
-                name === m.serie ||
-                name.includes(`[${cleanId}]`) ||
-                (m.serie && name.includes(`(SN: ${m.serie})`))
-              );
-            });
-          };
-
-          let maq = null;
-          clientesDb.forEach(c => {
-            if (c.maquinas) {
-              const found = c.maquinas.find(matchMaquina);
-              if (found) maq = found;
-            }
-          });
-          if (!maq) maq = maquinariaDb.find(matchMaquina);
-
-          if (maq) {
-            modeloStr = maq.modelo || '';
-            serieStr = maq.serie || '';
-            marcaStr = maq.marca || '';
-            ecoStr = maq.no_economico || '';
-            maquinariaId = maq.id || maq.idInterno || null;
-          } else {
-            if (t.equipo.includes('(SN: ')) {
-              const parts = t.equipo.split('(SN: ');
-              serieStr = parts[1].replace(')', '').trim();
-              let left = parts[0].trim();
-              if (left.startsWith('[') && left.includes(']')) {
-                left = left.substring(left.indexOf(']') + 1).trim();
-              }
-              modeloStr = left;
-            } else {
-              modeloStr = t.equipo;
-            }
+          const maqRes = (typeof window.resolverMaquinariaCompleta === 'function')
+            ? window.resolverMaquinariaCompleta(t.equipo, t.cliente)
+            : null;
+          if (maqRes) {
+            modeloStr = maqRes.modeloStr;
+            serieStr = maqRes.serieStr;
+            marcaStr = maqRes.marcaStr;
+            ecoStr = maqRes.ecoStr;
+            maquinariaId = maqRes.maquinariaId;
           }
         }
 
@@ -5324,6 +5537,15 @@ async function forzarCrearOrdenServicio(id) {
     if (!continuar) return;
   }
 
+  const esRefaccion = (typeof window !== 'undefined' && typeof window.esTicketDeServicioEnCampo === 'function')
+    ? !window.esTicketDeServicioEnCampo(t)
+    : String(t.categoria || '').toLowerCase().includes('refacci');
+
+  if (esRefaccion && !existingOrder) {
+    const continuar = confirm(`Este ticket está clasificado como Refacción ("${t.categoria || 'Refacción'}"). Las refacciones normalmente no generan Órdenes de Servicio sino Guías de Envío.\n\n¿Estás seguro de que deseas forzar la creación de una Orden de Servicio para este ticket?`);
+    if (!continuar) return;
+  }
+
   // Obtener lista de máquinas del cliente o catálogo general
   let maquinasOptions = [];
   const clienteNombre = t.cliente || '';
@@ -5492,72 +5714,17 @@ async function forzarCrearOrdenServicio(id) {
       let ecoStr = '';
       let maquinariaId = null;
 
-      const MARCAS_RENDER = {'ETP':'ESSER TWIN PIPES','BCR':'BCR','PTZ':'PUTZMEISTER','SCH':'SCHWING','CIF':'CIFA','MTM':'MTM','MCN':'MCNELIUS','LON':'LONDON','CAS':'CASAGRANDE','OTM':'OTRAS MARCAS','CNF':'CONFORMS','TFB':'TEUFELBERGER','RBC':'REBEL CRUSHER','RBM':'RUBBLE MASTER','FIO':'FIORI','EVE':'EVERDIGM','POR':'PORTAFILL','SIM':'SIMEM','TUR':'TURBOSOL','MBC':'MB CUCHARAS','DOR':'DORNER','KNK':'KINGKONG','HYU':'HYUNDAI EVERDIGM','HER':'HERRAMIENTA','EBS':'EBOSS','RCR':'RUBBLE CRUSHER'};
-      
-      const matchMaquina = (m, name) => {
-        if (!m || !name) return false;
-        const cleanId = m.idInterno || m.id || '';
-        const isUUID = cleanId && cleanId.length > 30 && cleanId.includes('-');
-        const idDisplay = (cleanId && !isUUID) ? `[${cleanId}] ` : '';
-        const mFullName = MARCAS_RENDER[(m.marca || '').toUpperCase()] || m.marca || '';
-        const mName = `${idDisplay}${mFullName} ${m.modelo || ''} (SN: ${m.serie || ''})`.trim();
-        
-        return (
-          name === mName ||
-          name === cleanId ||
-          name === m.serie ||
-          name.includes(cleanId) ||
-          (m.serie && name.includes(m.serie))
-        );
-      };
-
       if (equipoVal) {
-        const eqNames = equipoVal.split(',').map(s => s.trim()).filter(Boolean);
-        const modelosArr = [];
-        const seriesArr = [];
-        const marcasArr = [];
-        const ecosArr = [];
-
-        eqNames.forEach(eqName => {
-          let maq = null;
-          if (typeof clientesDb !== 'undefined' && Array.isArray(clientesDb)) {
-            clientesDb.forEach(c => {
-              if (c.maquinas) {
-                const found = c.maquinas.find(m => matchMaquina(m, eqName));
-                if (found) maq = found;
-              }
-            });
-          }
-          if (!maq && typeof maquinariaDb !== 'undefined' && Array.isArray(maquinariaDb)) {
-            maq = maquinariaDb.find(m => matchMaquina(m, eqName));
-          }
-
-          if (maq) {
-            if (maq.modelo) modelosArr.push(maq.modelo);
-            if (maq.serie) seriesArr.push(maq.serie);
-            if (maq.marca) marcasArr.push(maq.marca);
-            if (maq.no_economico) ecosArr.push(maq.no_economico);
-            if (!maquinariaId) maquinariaId = maq.id || maq.idInterno || null;
-          } else {
-            if (eqName.includes('(SN: ')) {
-              const parts = eqName.split('(SN: ');
-              const s = parts[1].replace(')', '').trim();
-              let left = parts[0].trim();
-              if (left.startsWith('[') && left.includes(']')) {
-                left = left.substring(left.indexOf(']') + 1).trim();
-              }
-              modelosArr.push(left);
-              seriesArr.push(s);
-            } else {
-              modelosArr.push(eqName);
-            }
-          }
-        });
-
-        modeloStr = [...new Set(modelosArr)].join(', ');
-        serieStr = [...new Set(seriesArr)].join(', ');
-        marcaStr = [...new Set(marcasArr)].join(', ');
-        ecoStr = [...new Set(ecosArr)].join(', ');
+        const maqRes = (typeof window.resolverMaquinariaCompleta === 'function')
+          ? window.resolverMaquinariaCompleta(equipoVal, t.cliente)
+          : null;
+        if (maqRes) {
+          modeloStr = maqRes.modeloStr;
+          serieStr = maqRes.serieStr;
+          marcaStr = maqRes.marcaStr;
+          ecoStr = maqRes.ecoStr;
+          maquinariaId = maqRes.maquinariaId;
+        }
       }
 
       // 2. Refacciones
