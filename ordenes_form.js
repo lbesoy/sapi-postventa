@@ -1075,6 +1075,15 @@ async function guardarOrden(e) {
     orden.firma_cliente_nombre = oVieja.firma_cliente_nombre;
     orden.firma_cliente_fecha = oVieja.firma_cliente_fecha;
     orden.evidenciaBase64 = oVieja.evidenciaBase64 || oVieja.evidencia_base64;
+    orden.cierre_papel_pdf = oVieja.cierre_papel_pdf || null;
+    orden.cierre_papel_motivo = oVieja.cierre_papel_motivo || null;
+    orden.cierre_papel_usuario = oVieja.cierre_papel_usuario || null;
+    orden.cierre_papel_fecha = oVieja.cierre_papel_fecha || null;
+    orden.cierre_papel_tecnicos_horas = oVieja.cierre_papel_tecnicos_horas || null;
+    orden.fecha_cierre_admin = oVieja.fecha_cierre_admin || null;
+    orden.cerrado_por_admin = oVieja.cerrado_por_admin || null;
+    orden.reabierto_por_admin = oVieja.reabierto_por_admin || null;
+    orden.fecha_reapertura_admin = oVieja.fecha_reapertura_admin || null;
   } else {
     orden.bitacora = [];
   }
@@ -1093,6 +1102,9 @@ async function guardarOrden(e) {
   // Computar estado automático o manual si es superadmin
   if (currentSession.viewMode === 'superadmin') {
     orden.estado = document.getElementById('f-estado').value;
+  } else if (oVieja && String(oVieja.estado || '').toLowerCase() === 'cerrada') {
+    orden.estado = oVieja.estado;
+    document.getElementById('f-estado').value = orden.estado;
   } else {
     orden.estado = calcularEstadoOrden(orden);
     document.getElementById('f-estado').value = orden.estado; // update UI state
@@ -1139,8 +1151,21 @@ async function guardarOrden(e) {
   // Guardar siempre en local como respaldo
   safeSetJSON('sapi_ordenes', ordenes);
 
-  if (window.supabaseClient) {
-    window.pushToSupabase('ordenes', orden);
+  if (window.pushToSupabase) {
+    try {
+      const pushRes = await window.pushToSupabase('ordenes', orden, { allowStateDowngrade: currentSession.viewMode === 'superadmin' });
+      if (pushRes && (pushRes.offlineQueued || pushRes.partialSync)) {
+        if (window.mostrarNotificacion) {
+          window.mostrarNotificacion('Orden guardada localmente. Pendiente de sincronizar completamente a la nube.', 'warning');
+        }
+      }
+    } catch (ePush) {
+      console.warn('[ordenes_form] Error sincronizando orden:', ePush?.message || ePush);
+      if (typeof window.addToSyncQueue === 'function') window.addToSyncQueue('ordenes', 'upsert', orden);
+      if (window.mostrarNotificacion) {
+        window.mostrarNotificacion('Orden guardada localmente. Se sincronizará al recuperar conexión.', 'warning');
+      }
+    }
   }
   
   if (typeof window.crearOActualizarTicketRefacciones === 'function') {

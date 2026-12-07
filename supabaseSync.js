@@ -795,7 +795,7 @@ function rowToTicket(t, idsWithPedido, idsWithCotizacion) {
 
 function getValidDbTecnico(tecnicoStr) {
   if (!tecnicoStr) return null;
-  const names = tecnicoStr.split(',').map(n => n.trim()).filter(Boolean);
+  const names = String(tecnicoStr).split(',').map(n => n.trim()).filter(Boolean);
   
   let localUsers = [];
   try {
@@ -805,6 +805,7 @@ function getValidDbTecnico(tecnicoStr) {
     localUsers = usuarios;
   }
   
+  let firstMatch = null;
   for (const name of names) {
     const nameNorm = name.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
     // 1. Coincidencia exacta
@@ -822,10 +823,13 @@ function getValidDbTecnico(tecnicoStr) {
       match = localUsers.find(u => u && u.id === name);
     }
     if (match && match.nombre) {
-      return match.nombre;
+      if (match.rol === 'tecnico' || names.length === 1) {
+        return match.nombre;
+      }
+      if (!firstMatch) firstMatch = match.nombre;
     }
   }
-  return null;
+  return firstMatch;
 }
 
 window.ordenToRow = ordenToRow;
@@ -1815,6 +1819,94 @@ function rowToEvento(r) {
   };
 }
 
+function rowToBitacoraEntry(b) {
+  if (!b || !b.id) return null;
+  const datePortion = b.fecha ? String(b.fecha).substring(0, 10) : '';
+  let tecnico = b.tecnico;
+  let nota = b.nota || '';
+  const hasExplicitBool = typeof b.realizado === 'boolean';
+  let realizado = hasExplicitBool ? b.realizado : true;
+  let programadoEntrada = b.programado_entrada || null;
+  let programadoSalida = b.programado_salida || null;
+  let desviacion = b.desviacion || null;
+  let asignadoPorName = b.asignado_por || null;
+
+  if (nota.includes('[Realizado: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[Realizado: (.*?)\]/);
+    if (match) {
+      if (!hasExplicitBool) realizado = match[1] === 'true';
+      nota = nota.replace(/(?:\r?\n|^)\[Realizado: (.*?)\]/g, '');
+    }
+  } else if (!hasExplicitBool) {
+    const esPendiente = nota.includes('Programado por supervisor') || nota.includes('Pendiente de llenado');
+    realizado = !esPendiente;
+  }
+
+  if (nota.includes('[Prog: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[Prog: (.*?)-(.*?)\]/);
+    if (match) {
+      programadoEntrada = match[1];
+      programadoSalida = match[2];
+      nota = nota.replace(/(?:\r?\n|^)\[Prog: (.*?)-(.*?)\]/g, '');
+    }
+  }
+
+  if (nota.includes('[Desv: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[Desv: (.*?)\]/);
+    if (match) {
+      desviacion = match[1];
+      nota = nota.replace(/(?:\r?\n|^)\[Desv: (.*?)\]/g, '');
+    }
+  }
+
+  if (nota.includes('[Técnico: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[Técnico: (.*?)\]/);
+    if (match) {
+      if (!tecnico) tecnico = match[1];
+      nota = nota.replace(/(?:\r?\n|^)\[Técnico: (.*?)\]/g, '');
+    }
+  }
+
+  if (nota.includes('[AsignadoPor: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[AsignadoPor: (.*?)\]/);
+    if (match) {
+      if (!asignadoPorName) asignadoPorName = match[1];
+      nota = nota.replace(/(?:\r?\n|^)\[AsignadoPor: (.*?)\]/g, '');
+    }
+  }
+
+  // Solo promover a realizado si había desviación real reportada o si el booleano no venía explícito en false
+  if (realizado === false && nota) {
+    const notaLimpia = nota.replace(/(?:\r?\n|^)\[.*?\]/g, '').trim();
+    const tieneEvidencia = Boolean(desviacion);
+    if (tieneEvidencia || (!hasExplicitBool && notaLimpia && !notaLimpia.includes('Programado por supervisor') && !notaLimpia.includes('Pendiente de llenado') && notaLimpia.length > 15)) {
+      realizado = true;
+    }
+  }
+
+  return {
+    id: b.id,
+    fecha: datePortion,
+    tecnico: tecnico,
+    nota: nota,
+    entrada: b.entrada,
+    salida: b.salida,
+    hora_inicio: b.hora_inicio,
+    horas_traslado: b.horas_traslado,
+    programadoHorasTraslado: b.programado_horas_traslado,
+    hora_fin_regreso: b.hora_fin_regreso,
+    horas_regreso: b.horas_regreso,
+    programadoHorasRegreso: b.programado_horas_regreso,
+    tipo: b.tipo || 'Servicio',
+    realizado: realizado,
+    programadoEntrada: programadoEntrada,
+    programadoSalida: programadoSalida,
+    desviacion: desviacion,
+    asignadoPorName: asignadoPorName
+  };
+}
+window.rowToBitacoraEntry = rowToBitacoraEntry;
+
 
 // ─── Cola de Sincronización Offline ──────────────────────────
 
@@ -1920,6 +2012,304 @@ function addToSyncQueue(table, action, data) {
   }
   saveSyncQueue(queue);
 }
+window.addToSyncQueue = addToSyncQueue;
+
+function removeFromSyncQueue(table, id) {
+  if (!table || !id) return;
+  const queue = getSyncQueue();
+  const filtered = queue.filter(item => !(item && item.table === table && item.action === 'upsert' && (item.data?.id === id || item.id === id)));
+  if (filtered.length !== queue.length) {
+    saveSyncQueue(filtered);
+  }
+}
+window.removeFromSyncQueue = removeFromSyncQueue;
+
+/**
+ * Sincroniza de forma prioritaria y no destructiva las firmas de una orden hacia Storage + orden_firmas.
+ * - Nunca sobrescribe una firma remota existente con null (salvo marca explícita '__DELETED__').
+ * - Falla explícitamente si la subida a Storage o el upsert en orden_firmas fallan (nunca traga el error).
+ */
+async function syncOrdenFirmaDirecta(item) {
+  const sb = window.supabaseClient;
+  if (!sb || !item || !item.id) {
+    return { ok: false, error: 'Sin cliente Supabase o sin ID de orden' };
+  }
+  const ordId = item.id;
+  let firmaTecUrl = item.firma_tecnico_base64 || null;
+  let firmaCliUrl = item.firma_cliente_base64 || null;
+
+  // 1. Recuperar firmas ya guardadas en Supabase para nunca sobrescribir con null desde otro dispositivo
+  try {
+    const { data: existingFirm } = await sb
+      .from('orden_firmas')
+      .select('firma_tecnico_url, firma_cliente_url, nombre_firmante, fecha_firma')
+      .eq('orden_id', ordId)
+      .maybeSingle();
+    if (existingFirm) {
+      if (firmaTecUrl !== '__DELETED__' && !firmaTecUrl && existingFirm.firma_tecnico_url) {
+        firmaTecUrl = existingFirm.firma_tecnico_url;
+        item.firma_tecnico_base64 = existingFirm.firma_tecnico_url;
+      }
+      if (firmaCliUrl !== '__DELETED__' && !firmaCliUrl && existingFirm.firma_cliente_url) {
+        firmaCliUrl = existingFirm.firma_cliente_url;
+        item.firma_cliente_base64 = existingFirm.firma_cliente_url;
+      }
+      if (!item.firma_cliente_nombre && existingFirm.nombre_firmante) {
+        item.firma_cliente_nombre = existingFirm.nombre_firmante;
+      }
+    }
+  } catch (eExist) {
+    console.warn('[Firmas] No se pudo verificar orden_firmas previo:', eExist?.message || eExist);
+  }
+
+  if (!firmaTecUrl && !firmaCliUrl && firmaTecUrl !== '__DELETED__' && firmaCliUrl !== '__DELETED__') {
+    return { ok: true, skipped: true };
+  }
+
+  // 2. Subir firmas base64 a Storage (fallar explícitamente si Storage no devuelve URL)
+  if (firmaTecUrl && typeof firmaTecUrl === 'string' && firmaTecUrl.startsWith('data:')) {
+    if (typeof window === 'undefined' || typeof window.uploadBase64ToStorage !== 'function') {
+      return { ok: false, error: 'uploadBase64ToStorage no disponible' };
+    }
+    const url = await window.uploadBase64ToStorage(firmaTecUrl, 'evidencias', `firmas/firma_tec_${ordId}.png`);
+    if (!url) {
+      return { ok: false, error: 'No se pudo subir la firma del técnico a Storage' };
+    }
+    firmaTecUrl = url;
+    item.firma_tecnico_base64 = url;
+  }
+
+  if (firmaCliUrl && typeof firmaCliUrl === 'string' && firmaCliUrl.startsWith('data:')) {
+    if (typeof window === 'undefined' || typeof window.uploadBase64ToStorage !== 'function') {
+      return { ok: false, error: 'uploadBase64ToStorage no disponible' };
+    }
+    const url = await window.uploadBase64ToStorage(firmaCliUrl, 'evidencias', `firmas/firma_cli_${ordId}.png`);
+    if (!url) {
+      return { ok: false, error: 'No se pudo subir la firma del cliente a Storage' };
+    }
+    firmaCliUrl = url;
+    item.firma_cliente_base64 = url;
+  }
+
+  // 3. Guardar registro en orden_firmas
+  const firmaPayload = {
+    orden_id: ordId,
+    firma_cliente_url: firmaCliUrl === '__DELETED__' ? null : (firmaCliUrl || null),
+    nombre_firmante: firmaCliUrl === '__DELETED__' ? null : (item.firma_cliente_nombre || null),
+    puesto_firmante: null,
+    firma_tecnico_url: firmaTecUrl === '__DELETED__' ? null : (firmaTecUrl || null),
+    fecha_firma: item.firma_cliente_fecha || item.firma_tecnico_fecha || new Date().toISOString()
+  };
+
+  const { error: upsertFirmErr } = await sb.from('orden_firmas').upsert(firmaPayload, { onConflict: 'orden_id' });
+  if (upsertFirmErr) {
+    return { ok: false, error: upsertFirmErr.message || 'Error guardando orden_firmas' };
+  }
+
+  // 4. Actualizar estado de la orden en Supabase de inmediato si cambió (ej. Completado)
+  if (item.estado) {
+    try {
+      await sb.from('ordenes').update({ estado: item.estado }).eq('id', ordId);
+    } catch (eEst) {
+      console.warn('[Firmas] No se pudo actualizar estado de orden tras guardar firma:', eEst?.message || eEst);
+    }
+  }
+
+  // 5. Persistir las URLs definitivas en almacenamiento local
+  try {
+    const localItems = JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+    const idx = localItems.findIndex(i => i && i.id === ordId);
+    if (idx > -1) {
+      localItems[idx].firma_tecnico_base64 = item.firma_tecnico_base64;
+      localItems[idx].firma_cliente_base64 = item.firma_cliente_base64;
+      localItems[idx].firma_cliente_nombre = item.firma_cliente_nombre || localItems[idx].firma_cliente_nombre;
+      localItems[idx].estado = item.estado || localItems[idx].estado;
+      localStorage.setItem('sapi_ordenes', JSON.stringify(localItems));
+    }
+  } catch (eLoc) {}
+
+  return { ok: true, firmaTecUrl, firmaCliUrl };
+}
+window.syncOrdenFirmaDirecta = syncOrdenFirmaDirecta;
+
+/**
+ * Sube a Supabase Storage cualquier archivo base64 (data:) pendiente en una orden:
+ * - evidenciaBase64 (legacy)
+ * - evidencias.fotoInicio, evidencias.fotoFin, evidencias.adicionales[]
+ * - cierre_papel_pdf
+ * - ref_utilizadas[].fotoUrl
+ * Persiste en localStorage las URLs definitivas que sí subieron y reporta
+ * explícitamente cualquier archivo que haya fallado (ok: false) para nunca perder datos.
+ */
+async function syncOrdenMediaDirecta(item) {
+  if (!item || !item.id) return { ok: true, updatedAny: false, failedFields: [] };
+  if (typeof window === 'undefined' || typeof window.uploadBase64ToStorage !== 'function') {
+    const hasPendingData =
+      (typeof item.evidenciaBase64 === 'string' && item.evidenciaBase64.startsWith('data:')) ||
+      (typeof item.cierre_papel_pdf === 'string' && item.cierre_papel_pdf.startsWith('data:')) ||
+      (item.evidencias && (
+        (typeof item.evidencias.fotoInicio === 'string' && item.evidencias.fotoInicio.startsWith('data:')) ||
+        (typeof item.evidencias.fotoFin === 'string' && item.evidencias.fotoFin.startsWith('data:')) ||
+        (Array.isArray(item.evidencias.adicionales) && item.evidencias.adicionales.some(u => typeof u === 'string' && u.startsWith('data:')))
+      )) ||
+      (Array.isArray(item.ref_utilizadas) && item.ref_utilizadas.some(r => r && typeof r.fotoUrl === 'string' && r.fotoUrl.startsWith('data:')));
+    return { ok: !hasPendingData, updatedAny: false, failedFields: hasPendingData ? ['uploadBase64ToStorage'] : [] };
+  }
+
+  const ordId = item.id;
+  let updatedAny = false;
+  const failedFields = [];
+
+  // 1. Evidencia antigua / fallback
+  if (typeof item.evidenciaBase64 === 'string' && item.evidenciaBase64.startsWith('data:')) {
+    try {
+      const fileName = `orden_${ordId}_${Date.now()}.png`;
+      const publicUrl = await window.uploadBase64ToStorage(item.evidenciaBase64, 'evidencias', `ordenes/${fileName}`);
+      if (publicUrl) {
+        item.evidenciaBase64 = publicUrl;
+        updatedAny = true;
+      } else {
+        failedFields.push('evidenciaBase64');
+      }
+    } catch (stErr) {
+      console.error('[Storage] Error subiendo evidenciaBase64:', stErr);
+      failedFields.push('evidenciaBase64');
+    }
+  }
+
+  // 2. Evidencias fotográficas (fotoInicio, fotoFin, adicionales)
+  if (item.evidencias && typeof item.evidencias === 'object') {
+    if (typeof item.evidencias.fotoInicio === 'string' && item.evidencias.fotoInicio.startsWith('data:')) {
+      try {
+        const fileName = `fotoInicio_${ordId}_${Date.now()}.jpg`;
+        const publicUrl = await window.uploadBase64ToStorage(item.evidencias.fotoInicio, 'evidencias', `ordenes/${ordId}/${fileName}`);
+        if (publicUrl) {
+          item.evidencias.fotoInicio = publicUrl;
+          updatedAny = true;
+        } else {
+          failedFields.push('evidencias.fotoInicio');
+        }
+      } catch (stErr) {
+        console.error('[Storage] Error subiendo fotoInicio:', stErr);
+        failedFields.push('evidencias.fotoInicio');
+      }
+    }
+
+    if (typeof item.evidencias.fotoFin === 'string' && item.evidencias.fotoFin.startsWith('data:')) {
+      try {
+        const fileName = `fotoFin_${ordId}_${Date.now()}.jpg`;
+        const publicUrl = await window.uploadBase64ToStorage(item.evidencias.fotoFin, 'evidencias', `ordenes/${ordId}/${fileName}`);
+        if (publicUrl) {
+          item.evidencias.fotoFin = publicUrl;
+          updatedAny = true;
+        } else {
+          failedFields.push('evidencias.fotoFin');
+        }
+      } catch (stErr) {
+        console.error('[Storage] Error subiendo fotoFin:', stErr);
+        failedFields.push('evidencias.fotoFin');
+      }
+    }
+
+    if (Array.isArray(item.evidencias.adicionales) && item.evidencias.adicionales.length > 0) {
+      for (let i = 0; i < item.evidencias.adicionales.length; i++) {
+        const imgUrl = item.evidencias.adicionales[i];
+        if (typeof imgUrl === 'string' && imgUrl.startsWith('data:')) {
+          try {
+            const fileName = `adicional_${i}_${ordId}_${Date.now()}.jpg`;
+            const publicUrl = await window.uploadBase64ToStorage(imgUrl, 'evidencias', `ordenes/${ordId}/${fileName}`);
+            if (publicUrl) {
+              item.evidencias.adicionales[i] = publicUrl;
+              updatedAny = true;
+            } else {
+              failedFields.push(`evidencias.adicionales[${i}]`);
+            }
+          } catch (stErr) {
+            console.error('[Storage] Error subiendo foto adicional:', stErr);
+            failedFields.push(`evidencias.adicionales[${i}]`);
+          }
+        }
+      }
+    }
+  }
+
+  // 3. PDF de Cierre en Papel (si quedó guardado como data: por fallo de red/timeout)
+  if (typeof item.cierre_papel_pdf === 'string' && item.cierre_papel_pdf.startsWith('data:')) {
+    try {
+      const fileName = `cierre_papel_${ordId}_${Date.now()}.pdf`;
+      const publicUrl = await window.uploadBase64ToStorage(item.cierre_papel_pdf, 'evidencias', `ordenes/${ordId}/${fileName}`);
+      if (publicUrl) {
+        item.cierre_papel_pdf = publicUrl;
+        updatedAny = true;
+      } else {
+        failedFields.push('cierre_papel_pdf');
+      }
+    } catch (stErr) {
+      console.error('[Storage] Error subiendo cierre_papel_pdf:', stErr);
+      failedFields.push('cierre_papel_pdf');
+    }
+  }
+
+  // 4. Fotografías de refacciones utilizadas guardadas offline como data:
+  if (Array.isArray(item.ref_utilizadas) && item.ref_utilizadas.length > 0) {
+    for (let i = 0; i < item.ref_utilizadas.length; i++) {
+      const ref = item.ref_utilizadas[i];
+      if (ref && typeof ref.fotoUrl === 'string' && ref.fotoUrl.startsWith('data:')) {
+        try {
+          const fileName = `refaccion_${ordId}_${i}_${Date.now()}.jpg`;
+          const publicUrl = await window.uploadBase64ToStorage(ref.fotoUrl, 'evidencias', `refacciones/${fileName}`);
+          if (publicUrl) {
+            ref.fotoUrl = publicUrl;
+            updatedAny = true;
+          } else {
+            failedFields.push(`ref_utilizadas[${i}].fotoUrl`);
+          }
+        } catch (stErr) {
+          console.error('[Storage] Error subiendo foto de refacción:', stErr);
+          failedFields.push(`ref_utilizadas[${i}].fotoUrl`);
+        }
+      }
+    }
+  }
+
+  // Persistir en localStorage y memoria cualquier URL que sí se haya subido
+  if (updatedAny) {
+    try {
+      const localOrd = JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+      const idx = localOrd.findIndex(o => o && o.id === ordId);
+      if (idx > -1) {
+        if (item.evidenciaBase64 && !String(item.evidenciaBase64).startsWith('data:')) {
+          localOrd[idx].evidenciaBase64 = item.evidenciaBase64;
+        }
+        if (item.evidencias) {
+          localOrd[idx].evidencias = { ...(localOrd[idx].evidencias || {}), ...item.evidencias };
+        }
+        if (item.cierre_papel_pdf && !String(item.cierre_papel_pdf).startsWith('data:')) {
+          localOrd[idx].cierre_papel_pdf = item.cierre_papel_pdf;
+        }
+        if (Array.isArray(item.ref_utilizadas)) {
+          localOrd[idx].ref_utilizadas = item.ref_utilizadas;
+        }
+        localStorage.setItem('sapi_ordenes', JSON.stringify(localOrd));
+      }
+    } catch (eLoc) {}
+    try {
+      const memList = (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) ? ordenes : (Array.isArray(window.ordenes) ? window.ordenes : null);
+      if (memList) {
+        const mIdx = memList.findIndex(o => o && o.id === ordId);
+        if (mIdx > -1) {
+          if (item.evidenciaBase64 && !String(item.evidenciaBase64).startsWith('data:')) memList[mIdx].evidenciaBase64 = item.evidenciaBase64;
+          if (item.evidencias) memList[mIdx].evidencias = { ...(memList[mIdx].evidencias || {}), ...item.evidencias };
+          if (item.cierre_papel_pdf && !String(item.cierre_papel_pdf).startsWith('data:')) memList[mIdx].cierre_papel_pdf = item.cierre_papel_pdf;
+          if (Array.isArray(item.ref_utilizadas)) memList[mIdx].ref_utilizadas = item.ref_utilizadas;
+        }
+      }
+    } catch (eMem) {}
+  }
+
+  return { ok: failedFields.length === 0, updatedAny, failedFields };
+}
+window.syncOrdenMediaDirecta = syncOrdenMediaDirecta;
 
 window.obtenerSiguienteFolioTicket = async function(esPrueba = false) {
   const sb = window.supabaseClient;
@@ -2045,6 +2435,37 @@ async function _executePushToSupabase(tabla, item, options = {}) {
       throw new Error('No hay conexión con la base de datos.');
     }
     
+    // Protección contra payloads parciales en órdenes (ej. { id, reembolso_km: true }):
+    // hidratar con la copia completa local para jamás sobrescribir con nulls en Supabase.
+    let mediaSyncOk = true;
+    if (tabla === 'ordenes' && item && item.id) {
+      if (!item.folio && !item.cliente) {
+        try {
+          let fullOrd = (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) ? ordenes.find(x => x && x.id === item.id) : null;
+          if (!fullOrd && Array.isArray(window.ordenes)) fullOrd = window.ordenes.find(x => x && x.id === item.id);
+          if (!fullOrd) {
+            const locList = JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+            fullOrd = locList.find(x => x && x.id === item.id);
+          }
+          if (fullOrd) {
+            item = { ...fullOrd, ...item };
+          }
+        } catch (eHyd) {}
+      }
+
+      // Subir cualquier foto/PDF base64 (evidencias, cierre_papel_pdf, ref_utilizadas) ANTES de que ordenToRow limpie los data:
+      try {
+        const mediaRes = await syncOrdenMediaDirecta(item);
+        if (!mediaRes || !mediaRes.ok) {
+          mediaSyncOk = false;
+          console.warn('[Direct Push] Algunos archivos multimedia de orden no pudieron subirse a Storage:', mediaRes?.failedFields || []);
+        }
+      } catch (eMedia) {
+        mediaSyncOk = false;
+        console.warn('[Direct Push] Error subiendo archivos multimedia de orden:', eMedia?.message || eMedia);
+      }
+    }
+
     // Mapear el objeto de negocio a fila de Supabase si aplica
     let targetTabla = tabla;
     let row = item;
@@ -2120,37 +2541,86 @@ async function _executePushToSupabase(tabla, item, options = {}) {
       }
     }
     
-    // Consolidación de evidencias fotográficas para órdenes (prevenir pérdida por sobreescritura concurrente)
+    // Consolidación de evidencias, cierre en papel y estado para órdenes (prevenir pérdida/degradación por dispositivo desactualizado)
     if (tabla === 'ordenes' && row.id) {
       try {
         const { data: dbCurrent } = await sb
           .from('ordenes')
-          .select('evidencias')
+          .select('evidencias, estado, cierre_papel_pdf, cierre_papel_motivo, cierre_papel_usuario, cierre_papel_fecha, cierre_papel_tecnicos_horas')
           .eq('id', row.id)
           .maybeSingle();
 
-        if (dbCurrent && dbCurrent.evidencias) {
-          const excluded = item._evidenciasEliminadas || [];
-          const mergedEv = mergeEvidencias(dbCurrent.evidencias, row.evidencias, excluded);
-          row.evidencias = mergedEv;
-          if (item && item.evidencias) {
-            item.evidencias = { ...mergedEv };
-          }
-          if (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) {
-            const oMem = ordenes.find(x => x && x.id === row.id);
-            if (oMem) oMem.evidencias = { ...mergedEv };
-          }
-          try {
-            const localList = JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
-            const idx = localList.findIndex(x => x && x.id === row.id);
-            if (idx > -1) {
-              localList[idx].evidencias = { ...mergedEv };
-              localStorage.setItem('sapi_ordenes', JSON.stringify(localList));
+        if (dbCurrent) {
+          let mergedLocalDirty = false;
+          if (dbCurrent.evidencias) {
+            const excluded = item._evidenciasEliminadas || [];
+            const mergedEv = mergeEvidencias(dbCurrent.evidencias, row.evidencias, excluded);
+            row.evidencias = mergedEv;
+            if (item && item.evidencias) {
+              item.evidencias = { ...mergedEv };
             }
-          } catch (eLocal) {}
+            mergedLocalDirty = true;
+          }
+
+          // Proteger cierre_papel_pdf contra sobrescritura con null desde otro dispositivo
+          if (dbCurrent.cierre_papel_pdf && !row.cierre_papel_pdf && !item._cierrePapelEliminado) {
+            row.cierre_papel_pdf = dbCurrent.cierre_papel_pdf;
+            row.cierre_papel_motivo = row.cierre_papel_motivo || dbCurrent.cierre_papel_motivo || null;
+            row.cierre_papel_usuario = row.cierre_papel_usuario || dbCurrent.cierre_papel_usuario || null;
+            row.cierre_papel_fecha = row.cierre_papel_fecha || dbCurrent.cierre_papel_fecha || null;
+            row.cierre_papel_tecnicos_horas = row.cierre_papel_tecnicos_horas || dbCurrent.cierre_papel_tecnicos_horas || null;
+            if (item) {
+              item.cierre_papel_pdf = row.cierre_papel_pdf;
+              item.cierre_papel_motivo = row.cierre_papel_motivo;
+              item.cierre_papel_usuario = row.cierre_papel_usuario;
+              item.cierre_papel_fecha = row.cierre_papel_fecha;
+              item.cierre_papel_tecnicos_horas = row.cierre_papel_tecnicos_horas;
+            }
+            mergedLocalDirty = true;
+          }
+
+          // Proteger estado contra degradación accidental desde un dispositivo sin firmas/cierre sincronizados
+          const allowDowngrade = Boolean(options.allowStateDowngrade || (item && item._allowStateDowngrade));
+          if (!allowDowngrade && dbCurrent.estado) {
+            const stateRank = (st) => {
+              const s = String(st || '').trim().toLowerCase();
+              if (s === 'cerrada' || s === 'cerrado') return 3;
+              if (s === 'completado' || s === 'completada' || s === 'finalizado' || s === 'finalizada') return 2;
+              return 1;
+            };
+            const dbRank = stateRank(dbCurrent.estado);
+            const inRank = stateRank(row.estado);
+            if (dbRank > inRank) {
+              console.warn(`[Direct Push] Protegiendo estado de orden ${row.folio || row.id}: manteniendo '${dbCurrent.estado}' (evitando degradación a '${row.estado}').`);
+              row.estado = dbCurrent.estado;
+              if (item) item.estado = dbCurrent.estado;
+              mergedLocalDirty = true;
+            }
+          }
+
+          if (mergedLocalDirty) {
+            if (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) {
+              const oMem = ordenes.find(x => x && x.id === row.id);
+              if (oMem) {
+                if (row.evidencias) oMem.evidencias = { ...row.evidencias };
+                if (row.cierre_papel_pdf) oMem.cierre_papel_pdf = row.cierre_papel_pdf;
+                if (row.estado) oMem.estado = row.estado;
+              }
+            }
+            try {
+              const localList = JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+              const idx = localList.findIndex(x => x && x.id === row.id);
+              if (idx > -1) {
+                if (row.evidencias) localList[idx].evidencias = { ...row.evidencias };
+                if (row.cierre_papel_pdf) localList[idx].cierre_papel_pdf = row.cierre_papel_pdf;
+                if (row.estado) localList[idx].estado = row.estado;
+                localStorage.setItem('sapi_ordenes', JSON.stringify(localList));
+              }
+            } catch (eLocal) {}
+          }
         }
       } catch (eEv) {
-        console.warn('[pushToSupabase] Error unificando evidencias con la base de datos:', eEv);
+        console.warn('[pushToSupabase] Error consolidando estado/evidencias con la base de datos:', eEv);
       }
     }
 
@@ -2257,22 +2727,29 @@ async function _executePushToSupabase(tabla, item, options = {}) {
       error = resFallback.error;
     }
 
-    // Si hay statement timeout (57014) por datos pesados
+    // Si hay statement timeout (57014) por datos pesados: no descartar silenciosamente los campos completos
+    let lightweightFallbackUsed = false;
     if (error && (error.code === '57014' || (error.message && error.message.includes('statement timeout')))) {
-      console.warn(`[Direct Push] Statement timeout en ${tabla} para ${row.id || row.folio}. Reintentando con payload ultraligero...`);
-      const lightweightRow = {
-        id: row.id,
-        folio: row.folio,
-        cliente: row.cliente,
-        sitio_id: row.sitio_id || null,
-        maquinaria_id: row.maquinaria_id || null,
-        tecnico: row.tecnico || null,
-        tipo: row.tipo || 'Servicio',
-        estado: row.estado || 'Pendiente',
-        fecha: row.fecha || new Date().toISOString()
-      };
-      const resFallback = await sb.from(tabla).upsert(lightweightRow);
-      error = resFallback.error;
+      if (tabla === 'ordenes') {
+        console.warn(`[Direct Push] Statement timeout en ${tabla} para ${row.id || row.folio}. Guardando respaldo ligero y encolando orden completa para reintento...`);
+        const lightweightRow = {
+          id: row.id,
+          folio: row.folio,
+          cliente: row.cliente,
+          sitio_id: row.sitio_id || null,
+          maquinaria_id: row.maquinaria_id || null,
+          tecnico: row.tecnico || null,
+          tipo: row.tipo || 'Servicio',
+          estado: row.estado || 'Pendiente',
+          fecha: row.fecha || new Date().toISOString()
+        };
+        const resFallback = await sb.from(tabla).upsert(lightweightRow);
+        error = resFallback.error;
+        if (!error) {
+          lightweightFallbackUsed = true;
+          addToSyncQueue('ordenes', 'upsert', item);
+        }
+      }
     }
 
     // Si hay conflicto de clave única por folio (tickets_folio_unique o folio existente con distinto ID), actualizar el registro existente por folio
@@ -2341,7 +2818,8 @@ async function _executePushToSupabase(tabla, item, options = {}) {
       throw error;
     }
     
-    // Si la tabla es ordenes y tiene bitacora, sincronizar orden_bitacora directamente
+    // Si la tabla es ordenes y tiene bitacora, sincronizar orden_bitacora directamente sin tragar errores
+    let bitacoraSyncOk = true;
     if (tabla === 'ordenes' && item && item.bitacora && Array.isArray(item.bitacora)) {
       try {
         const cleanFecha = (f) => {
@@ -2357,7 +2835,7 @@ async function _executePushToSupabase(tabla, item, options = {}) {
             dbNota += `\n[Técnico: ${b.tecnico}]`;
           }
           if (typeof b.realizado !== 'undefined') {
-            dbNota += `\n[Realizado: ${b.realizado}]`;
+            dbNota += `\n[Realizado: ${!!b.realizado}]`;
           }
           if (b.programadoEntrada && b.programadoSalida) {
             dbNota += `\n[Prog: ${b.programadoEntrada}-${b.programadoSalida}]`;
@@ -2411,94 +2889,83 @@ async function _executePushToSupabase(tabla, item, options = {}) {
           }
 
           const { error: upsertBitErr } = await sb.from('orden_bitacora').upsert(filasBitacora, { onConflict: 'id' });
-          if (upsertBitErr) console.warn('[Direct Push] Error al guardar orden_bitacora en Supabase:', upsertBitErr.message);
-
-          // Limpiar de orden_bitacora cualquier asignación pendiente que haya sido eliminada o completada
-          try {
-            const { data: dbPending } = await sb.from('orden_bitacora')
-              .select('id')
-              .eq('orden_id', item.id)
-              .eq('realizado', false);
-            if (dbPending && Array.isArray(dbPending) && dbPending.length > 0) {
-              const pendingToDelete = dbPending.filter(p => !currentBitIds.includes(p.id)).map(p => p.id);
-              if (pendingToDelete.length > 0) {
-                await sb.from('orden_bitacora').delete().in('id', pendingToDelete);
+          if (upsertBitErr) {
+            bitacoraSyncOk = false;
+            console.warn('[Direct Push] Error al guardar orden_bitacora en Supabase:', upsertBitErr.message);
+            addToSyncQueue('ordenes', 'upsert', item);
+          } else {
+            // Limpiar de orden_bitacora cualquier asignación pendiente que haya sido eliminada o completada
+            try {
+              const { data: dbPending } = await sb.from('orden_bitacora')
+                .select('id')
+                .eq('orden_id', item.id)
+                .eq('realizado', false);
+              if (dbPending && Array.isArray(dbPending) && dbPending.length > 0) {
+                const pendingToDelete = dbPending.filter(p => !currentBitIds.includes(p.id)).map(p => p.id);
+                if (pendingToDelete.length > 0) {
+                  await sb.from('orden_bitacora').delete().in('id', pendingToDelete);
+                }
               }
+            } catch (eDelPend) {
+              console.warn('[Direct Push] No se pudieron purgar pendientes obsoletos de orden_bitacora:', eDelPend);
             }
-          } catch (eDelPend) {
-            console.warn('[Direct Push] No se pudieron purgar pendientes obsoletos de orden_bitacora:', eDelPend);
           }
         }
       } catch (errBit) {
+        bitacoraSyncOk = false;
         console.warn('[Direct Push] Error sincronizando orden_bitacora directa:', errBit);
+        addToSyncQueue('ordenes', 'upsert', item);
       }
     }
 
-    // Si la tabla es ordenes y tiene firmas, sincronizar orden_firmas directamente
+    // Si la tabla es ordenes y tiene firmas, sincronizar orden_firmas directamente (sin sobrescribir firmas remotas existentes)
+    let firmasSyncOk = true;
     if (tabla === 'ordenes' && item) {
       try {
-        const ordId = item.id;
-        let firmaTecUrl = item.firma_tecnico_base64 || null;
-        let firmaCliUrl = item.firma_cliente_base64 || null;
-
-        // Subir a Storage si son base64 (data:image/...)
-        if (firmaTecUrl && typeof firmaTecUrl === 'string' && firmaTecUrl.startsWith('data:')) {
-          try {
-            if (typeof window !== 'undefined' && typeof window.uploadBase64ToStorage === 'function') {
-              const url = await window.uploadBase64ToStorage(firmaTecUrl, 'evidencias', `firmas/firma_tec_${ordId}.png`);
-              if (url) {
-                firmaTecUrl = url;
-                item.firma_tecnico_base64 = url;
-              }
-            }
-          } catch (eStorage) {
-            console.warn('[Direct Push] Error subiendo firma técnico a Storage:', eStorage);
-          }
-        }
-        if (firmaCliUrl && typeof firmaCliUrl === 'string' && firmaCliUrl.startsWith('data:')) {
-          try {
-            if (typeof window !== 'undefined' && typeof window.uploadBase64ToStorage === 'function') {
-              const url = await window.uploadBase64ToStorage(firmaCliUrl, 'evidencias', `firmas/firma_cli_${ordId}.png`);
-              if (url) {
-                firmaCliUrl = url;
-                item.firma_cliente_base64 = url;
-              }
-            }
-          } catch (eStorage) {
-            console.warn('[Direct Push] Error subiendo firma cliente a Storage:', eStorage);
-          }
-        }
-
-        if (firmaTecUrl || firmaCliUrl || firmaTecUrl === '__DELETED__' || firmaCliUrl === '__DELETED__') {
-          const firmaPayload = {
-            orden_id: ordId,
-            firma_cliente_url: firmaCliUrl === '__DELETED__' ? null : (firmaCliUrl || null),
-            nombre_firmante: item.firma_cliente_nombre || null,
-            puesto_firmante: null,
-            firma_tecnico_url: firmaTecUrl === '__DELETED__' ? null : (firmaTecUrl || null),
-            fecha_firma: item.firma_cliente_fecha || item.firma_tecnico_fecha || new Date().toISOString()
-          };
-          const { error: upsertFirmErr } = await sb.from('orden_firmas').upsert(firmaPayload, { onConflict: 'orden_id' });
-          if (upsertFirmErr) console.warn('[Direct Push] Error al guardar orden_firmas en Supabase:', upsertFirmErr.message);
+        const resFirma = await syncOrdenFirmaDirecta(item);
+        if (!resFirma || !resFirma.ok) {
+          firmasSyncOk = false;
+          console.warn('[Direct Push] Falló sincronización de orden_firmas:', resFirma?.error || 'Error desconocido');
+          addToSyncQueue('ordenes', 'upsert', item);
         }
       } catch (errFirm) {
+        firmasSyncOk = false;
         console.warn('[Direct Push] Error sincronizando orden_firmas directa:', errFirm);
+        addToSyncQueue('ordenes', 'upsert', item);
       }
     }
+
+    if (tabla === 'ordenes' && !mediaSyncOk) {
+      addToSyncQueue('ordenes', 'upsert', item);
+    }
+
+    const allSubPartsOk = (tabla !== 'ordenes') || (mediaSyncOk && bitacoraSyncOk && firmasSyncOk && !lightweightFallbackUsed);
     
-    // Marcar el elemento local en localStorage como sincronizado (_synced = true)
+    // Marcar el elemento local en localStorage como sincronizado (_synced = true) solo si subieron TODAS las partes (media, bitácora y firmas)
     try {
       const storageKey = tabla === 'tickets' ? 'sapi_tickets' : (tabla === 'ordenes' ? 'sapi_ordenes' : (tabla === 'envios' ? 'sapi_envios_db' : null));
       if (storageKey) {
         const localItems = JSON.parse(localStorage.getItem(storageKey) || '[]');
         const idx = localItems.findIndex(i => i.id === item.id);
         if (idx > -1) {
-          localItems[idx]._synced = true;
+          localItems[idx]._synced = allSubPartsOk;
+          if (tabla === 'ordenes' && firmasSyncOk) {
+            if (item.firma_tecnico_base64 && !String(item.firma_tecnico_base64).startsWith('data:')) {
+              localItems[idx].firma_tecnico_base64 = item.firma_tecnico_base64;
+            }
+            if (item.firma_cliente_base64 && !String(item.firma_cliente_base64).startsWith('data:')) {
+              localItems[idx].firma_cliente_base64 = item.firma_cliente_base64;
+            }
+          }
           localStorage.setItem(storageKey, JSON.stringify(localItems));
         }
       }
     } catch(e) {}
     
+    if (!allSubPartsOk) {
+      console.warn(`[Direct Push] Sincronización parcial en ${tabla} (mediaOk=${mediaSyncOk}, bitacoraOk=${bitacoraSyncOk}, firmasOk=${firmasSyncOk}, fallback=${lightweightFallbackUsed}). Encolado para reintento.`);
+      return { partialSync: true, mediaSyncOk, bitacoraSyncOk, firmasSyncOk, lightweightFallbackUsed };
+    }
     console.log(`[Direct Push] Guardado exitoso directo en la tabla ${tabla}.`);
     return;
   }
@@ -2657,100 +3124,18 @@ async function _processSyncQueueInternal() {
         if (item.action === 'upsert') {
           // Pipeline de subida automática a Supabase Storage para archivos binarios (evita guardar base64 en la base de datos)
           if (item.table === 'ordenes') {
-            let actualizoOrdenLocal = false;
-            const localOrd = JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
-            const idx = localOrd.findIndex(o => o.id === item.data.id);
-
-            // 1. Evidencia antigua / fallback
-            if (item.data.evidenciaBase64 && item.data.evidenciaBase64.startsWith('data:')) {
-              try {
-                const fileName = `orden_${item.data.id}_${Date.now()}.png`;
-                const publicUrl = await window.uploadBase64ToStorage(item.data.evidenciaBase64, 'evidencias', `ordenes/${fileName}`);
-                if (publicUrl) {
-                  item.data.evidenciaBase64 = publicUrl;
-                  if (idx > -1) {
-                    localOrd[idx].evidenciaBase64 = publicUrl;
-                    actualizoOrdenLocal = true;
-                  }
-                }
-              } catch (stErr) {
-                console.error('[Storage] Error en la subida automática de evidencia de orden (evidenciaBase64):', stErr);
-              }
-            }
-
-            // 2. Estructura de evidencias del técnico (fotoInicio, fotoFin, adicionales)
-            if (item.data.evidencias) {
-              // Subir fotoInicio si es base64
-              if (item.data.evidencias.fotoInicio && item.data.evidencias.fotoInicio.startsWith('data:')) {
-                try {
-                  const fileName = `fotoInicio_${item.data.id}_${Date.now()}.jpg`;
-                  const publicUrl = await window.uploadBase64ToStorage(item.data.evidencias.fotoInicio, 'evidencias', `ordenes/${item.data.id}/${fileName}`);
-                  if (publicUrl) {
-                    item.data.evidencias.fotoInicio = publicUrl;
-                    if (idx > -1) {
-                      if (!localOrd[idx].evidencias) localOrd[idx].evidencias = {};
-                      localOrd[idx].evidencias.fotoInicio = publicUrl;
-                      actualizoOrdenLocal = true;
-                    }
-                  }
-                } catch (stErr) {
-                  console.error('[Storage] Error en la subida automática de fotoInicio:', stErr);
-                }
-              }
-
-              // Subir fotoFin si es base64
-              if (item.data.evidencias.fotoFin && item.data.evidencias.fotoFin.startsWith('data:')) {
-                try {
-                  const fileName = `fotoFin_${item.data.id}_${Date.now()}.jpg`;
-                  const publicUrl = await window.uploadBase64ToStorage(item.data.evidencias.fotoFin, 'evidencias', `ordenes/${item.data.id}/${fileName}`);
-                  if (publicUrl) {
-                    item.data.evidencias.fotoFin = publicUrl;
-                    if (idx > -1) {
-                      if (!localOrd[idx].evidencias) localOrd[idx].evidencias = {};
-                      localOrd[idx].evidencias.fotoFin = publicUrl;
-                      actualizoOrdenLocal = true;
-                    }
-                  }
-                } catch (stErr) {
-                  console.error('[Storage] Error en la subida automática de fotoFin:', stErr);
-                }
-              }
-
-              // Subir fotos adicionales que sean base64
-              if (item.data.evidencias.adicionales && item.data.evidencias.adicionales.length > 0) {
-                for (let i = 0; i < item.data.evidencias.adicionales.length; i++) {
-                  const imgUrl = item.data.evidencias.adicionales[i];
-                  if (imgUrl && imgUrl.startsWith('data:')) {
-                    try {
-                      const fileName = `adicional_${i}_${item.data.id}_${Date.now()}.jpg`;
-                      const publicUrl = await window.uploadBase64ToStorage(imgUrl, 'evidencias', `ordenes/${item.data.id}/${fileName}`);
-                      if (publicUrl) {
-                        item.data.evidencias.adicionales[i] = publicUrl;
-                        if (idx > -1) {
-                          if (!localOrd[idx].evidencias) localOrd[idx].evidencias = {};
-                          if (!localOrd[idx].evidencias.adicionales) localOrd[idx].evidencias.adicionales = [];
-                          localOrd[idx].evidencias.adicionales[i] = publicUrl;
-                          actualizoOrdenLocal = true;
-                        }
-                      }
-                    } catch (stErr) {
-                      console.error('[Storage] Error en la subida automática de foto adicional:', stErr);
-                    }
-                  }
-                }
-              }
-            }
-
-            if (actualizoOrdenLocal && idx > -1) {
-              localStorage.setItem('sapi_ordenes', JSON.stringify(localOrd));
+            const mediaRes = await syncOrdenMediaDirecta(item.data);
+            if (!mediaRes || !mediaRes.ok) {
+              throw new Error(`No se pudieron subir todos los archivos multimedia de la orden (${(mediaRes?.failedFields || []).join(', ')})`);
             }
           } else if (item.table === 'gastos') {
             let actualizoGastoLocal = false;
+            const gastosMediaFailed = [];
             const localGast = JSON.parse(localStorage.getItem('sapi_gastos') || '[]');
             const idx = localGast.findIndex(g => g.id === item.data.id);
 
             // Subir Evidencia si es base64
-            if (item.data.evidencia && item.data.evidencia.startsWith('data:')) {
+            if (item.data.evidencia && typeof item.data.evidencia === 'string' && item.data.evidencia.startsWith('data:')) {
               try {
                 const fileName = `gasto_${item.data.id}_${Date.now()}.png`;
                 const publicUrl = await window.uploadBase64ToStorage(item.data.evidencia, 'evidencias', `gastos/${fileName}`);
@@ -2760,14 +3145,17 @@ async function _processSyncQueueInternal() {
                     localGast[idx].evidencia = publicUrl;
                     actualizoGastoLocal = true;
                   }
+                } else {
+                  gastosMediaFailed.push('evidencia');
                 }
               } catch (stErr) {
                 console.error('[Storage] Error en la subida automática de evidencia de gasto:', stErr);
+                gastosMediaFailed.push('evidencia');
               }
             }
 
             // Subir PDF Factura si es base64
-            if (item.data.pdfFactura && item.data.pdfFactura.startsWith('data:')) {
+            if (item.data.pdfFactura && typeof item.data.pdfFactura === 'string' && item.data.pdfFactura.startsWith('data:')) {
               try {
                 const fileName = `factura_${item.data.id}_${Date.now()}.pdf`;
                 const publicUrl = await window.uploadBase64ToStorage(item.data.pdfFactura, 'evidencias', `facturas/${fileName}`);
@@ -2777,14 +3165,17 @@ async function _processSyncQueueInternal() {
                     localGast[idx].pdfFactura = publicUrl;
                     actualizoGastoLocal = true;
                   }
+                } else {
+                  gastosMediaFailed.push('pdfFactura');
                 }
               } catch (stErr) {
                 console.error('[Storage] Error en la subida automática de PDF de gasto:', stErr);
+                gastosMediaFailed.push('pdfFactura');
               }
             }
 
             // Subir XML Factura si es base64
-            if (item.data.xmlFactura && item.data.xmlFactura.startsWith('data:')) {
+            if (item.data.xmlFactura && typeof item.data.xmlFactura === 'string' && item.data.xmlFactura.startsWith('data:')) {
               try {
                 const fileName = `factura_${item.data.id}_${Date.now()}.xml`;
                 const publicUrl = await window.uploadBase64ToStorage(item.data.xmlFactura, 'evidencias', `facturas/${fileName}`);
@@ -2794,14 +3185,20 @@ async function _processSyncQueueInternal() {
                     localGast[idx].xmlFactura = publicUrl;
                     actualizoGastoLocal = true;
                   }
+                } else {
+                  gastosMediaFailed.push('xmlFactura');
                 }
               } catch (stErr) {
                 console.error('[Storage] Error en la subida automática de XML de gasto:', stErr);
+                gastosMediaFailed.push('xmlFactura');
               }
             }
 
             if (actualizoGastoLocal) {
               localStorage.setItem('sapi_gastos', JSON.stringify(localGast));
+            }
+            if (gastosMediaFailed.length > 0) {
+              throw new Error(`Error subiendo adjuntos de gasto a Storage (${gastosMediaFailed.join(', ')})`);
             }
           }
 
@@ -3093,36 +3490,50 @@ async function _processSyncQueueInternal() {
             };
           } else if (item.table === 'levantamientos') {
             payload = levantamientoToRow(item.data);
-            // Upload Base64 evidences if any
+            // Upload Base64 evidences if any (solo borrar cada clave si su subida fue exitosa; reintentar si alguna falla)
             if (item.data.evidencias_base64 && Object.keys(item.data.evidencias_base64).length > 0) {
               let actualizoLocal = false;
+              const failedLevKeys = [];
+              const remainingBase64 = {};
               const localLev = JSON.parse(localStorage.getItem('sapi_levantamientos') || '[]');
               const idx = localLev.findIndex(l => l.id === item.data.id);
 
               if (!payload.evidencias) payload.evidencias = {};
               for (const [k, v] of Object.entries(item.data.evidencias_base64)) {
-                if (v && v.startsWith('data:')) {
+                if (typeof v === 'string' && v.startsWith('data:')) {
                   try {
                     const url = await window.uploadBase64ToStorage(v, 'evidencias', `levantamientos/${payload.folio}_${k}.jpg`);
                     if (url) {
                       payload.evidencias[k] = url;
                       actualizoLocal = true;
+                    } else {
+                      failedLevKeys.push(k);
+                      remainingBase64[k] = v;
                     }
                   } catch (e) {
                     console.error('[Sync] Error subiendo evidencia de levantamiento:', e);
+                    failedLevKeys.push(k);
+                    remainingBase64[k] = v;
                   }
                 }
               }
 
               if (actualizoLocal) {
-                // Actualizar item.data para que tenga las URLs de storage y no base64
                 item.data.evidencias = payload.evidencias;
-                delete item.data.evidencias_base64;
+                if (Object.keys(remainingBase64).length > 0) {
+                  item.data.evidencias_base64 = remainingBase64;
+                } else {
+                  delete item.data.evidencias_base64;
+                }
 
                 // Actualizar localStorage
                 if (idx > -1) {
                   localLev[idx].evidencias = payload.evidencias;
-                  delete localLev[idx].evidencias_base64;
+                  if (Object.keys(remainingBase64).length > 0) {
+                    localLev[idx].evidencias_base64 = remainingBase64;
+                  } else {
+                    delete localLev[idx].evidencias_base64;
+                  }
                   localStorage.setItem('sapi_levantamientos', JSON.stringify(localLev));
                 }
 
@@ -3131,9 +3542,17 @@ async function _processSyncQueueInternal() {
                   const globalIdx = window.levantamientos.findIndex(l => l.id === item.data.id);
                   if (globalIdx > -1) {
                     window.levantamientos[globalIdx].evidencias = payload.evidencias;
-                    delete window.levantamientos[globalIdx].evidencias_base64;
+                    if (Object.keys(remainingBase64).length > 0) {
+                      window.levantamientos[globalIdx].evidencias_base64 = remainingBase64;
+                    } else {
+                      delete window.levantamientos[globalIdx].evidencias_base64;
+                    }
                   }
                 }
+              }
+
+              if (failedLevKeys.length > 0) {
+                throw new Error(`No se pudieron subir evidencias de levantamiento (${failedLevKeys.join(', ')})`);
               }
             }
           } else if (item.table === 'envios') {
@@ -3201,21 +3620,9 @@ async function _processSyncQueueInternal() {
             upsertErr = resFallback.error;
           }
 
+          // Si hay statement timeout (57014): mantener el error para reintentar en el siguiente ciclo y jamás descartar el payload completo
           if (upsertErr && (upsertErr.code === '57014' || (upsertErr.message && upsertErr.message.includes('statement timeout')))) {
-            console.warn(`[Sync Queue] Statement timeout en ${resTabla} para ${payload.id || payload.folio}. Reintentando con payload ultraligero...`);
-            const fallbackPayload = {
-              id: payload.id,
-              folio: payload.folio,
-              cliente: payload.cliente,
-              sitio_id: payload.sitio_id || null,
-              maquinaria_id: payload.maquinaria_id || null,
-              tecnico: payload.tecnico || null,
-              tipo: payload.tipo || 'Servicio',
-              estado: payload.estado || 'Pendiente',
-              fecha: payload.fecha || new Date().toISOString()
-            };
-            const resFallback = await sb.from(resTabla).upsert(fallbackPayload, { onConflict: 'id' });
-            upsertErr = resFallback.error;
+            console.warn(`[Sync Queue] Statement timeout en ${resTabla} para ${payload.id || payload.folio}. Manteniendo en cola para reintentar sin perder datos.`);
           }
           error = upsertErr;
 
@@ -3237,7 +3644,7 @@ async function _processSyncQueueInternal() {
                   dbNota += `\n[Técnico: ${b.tecnico}]`;
                 }
                 if (typeof b.realizado !== 'undefined') {
-                  dbNota += `\n[Realizado: ${b.realizado}]`;
+                  dbNota += `\n[Realizado: ${!!b.realizado}]`;
                 }
                 if (b.programadoEntrada && b.programadoSalida) {
                   dbNota += `\n[Prog: ${b.programadoEntrada}-${b.programadoSalida}]`;
@@ -3368,59 +3775,9 @@ async function _processSyncQueueInternal() {
               }
 
               // 3. SUBIDA ASÍNCRONA DE FIRMAS Y PERSISTENCIA RELACIONAL
-              let firmaTecUrl = item.data.firma_tecnico_base64 || null;
-              let firmaCliUrl = item.data.firma_cliente_base64 || null;
-              
-              // Evitar sobrescribir firmas previas con null recuperándolas de la BD si existen
-              try {
-                const { data: existingFirm } = await sb.from('orden_firmas').select('firma_tecnico_url, firma_cliente_url, nombre_firmante').eq('orden_id', ordId).maybeSingle();
-                if (existingFirm) {
-                  if (firmaTecUrl !== '__DELETED__' && !firmaTecUrl && existingFirm.firma_tecnico_url) {
-                    firmaTecUrl = existingFirm.firma_tecnico_url;
-                    item.data.firma_tecnico_base64 = existingFirm.firma_tecnico_url;
-                  }
-                  if (firmaCliUrl !== '__DELETED__' && !firmaCliUrl && existingFirm.firma_cliente_url) {
-                    firmaCliUrl = existingFirm.firma_cliente_url;
-                    item.data.firma_cliente_base64 = existingFirm.firma_cliente_url;
-                  }
-                  if (!item.data.firma_cliente_nombre && existingFirm.nombre_firmante) {
-                    item.data.firma_cliente_nombre = existingFirm.nombre_firmante;
-                  }
-                }
-              } catch (e) {
-                console.error('[Sync] Error al recuperar firmas existentes:', e);
-              }
-
-              if (firmaTecUrl && firmaTecUrl.startsWith('data:')) {
-                try {
-                  const url = await window.uploadBase64ToStorage(firmaTecUrl, 'evidencias', `firmas/firma_tec_${ordId}.png`);
-                  if (url) {
-                    firmaTecUrl = url;
-                    item.data.firma_tecnico_base64 = url;
-                  }
-                } catch (e){}
-              }
-              if (firmaCliUrl && firmaCliUrl.startsWith('data:')) {
-                try {
-                  const url = await window.uploadBase64ToStorage(firmaCliUrl, 'evidencias', `firmas/firma_cli_${ordId}.png`);
-                  if (url) {
-                    firmaCliUrl = url;
-                    item.data.firma_cliente_base64 = url;
-                  }
-                } catch (e){}
-              }
-
-               if (firmaTecUrl || firmaCliUrl || firmaTecUrl === '__DELETED__' || firmaCliUrl === '__DELETED__') {
-                const firmaPayload = {
-                  orden_id: ordId,
-                  firma_cliente_url: firmaCliUrl === '__DELETED__' ? null : (firmaCliUrl || null),
-                  nombre_firmante: item.data.firma_cliente_nombre || null,
-                  puesto_firmante: null,
-                  firma_tecnico_url: firmaTecUrl === '__DELETED__' ? null : (firmaTecUrl || null),
-                  fecha_firma: item.data.firma_cliente_fecha || item.data.firma_tecnico_fecha || new Date().toISOString()
-                };
-                const { error: upsertFirmErr } = await sb.from('orden_firmas').upsert(firmaPayload, { onConflict: 'orden_id' });
-                if (upsertFirmErr) throw upsertFirmErr;
+              const resFirmQueue = await syncOrdenFirmaDirecta(item.data);
+              if (!resFirmQueue || !resFirmQueue.ok) {
+                throw new Error(resFirmQueue?.error || 'Error sincronizando firmas en Supabase');
               }
 
               // 4. ALIMENTACIÓN DE HISTORIAL DE HORÓMETROS
@@ -4947,6 +5304,7 @@ window.cargarDatosDeSupabase = function() {
       let bitacorasDb = [];
       let refsDb = [];
       let firmasDb = [];
+      let bitacoraLoadedFromDb = false;
 
       try {
         const [ordRes, bitRes, refRes, firRes] = await Promise.allSettled([
@@ -4960,7 +5318,10 @@ window.cargarDatosDeSupabase = function() {
         } else {
           ordenesError = ordRes.reason;
         }
-        if (bitRes.status === 'fulfilled') bitacorasDb = bitRes.value || [];
+        if (bitRes.status === 'fulfilled') {
+          bitacorasDb = bitRes.value || [];
+          bitacoraLoadedFromDb = true;
+        }
         if (refRes.status === 'fulfilled') refsDb = refRes.value || [];
         if (firRes.status === 'fulfilled') firmasDb = firRes.value || [];
       } catch (err) {
@@ -4982,90 +5343,10 @@ window.cargarDatosDeSupabase = function() {
             if (seenBitacoraIds.has(b.id)) return;
             seenBitacoraIds.add(b.id);
 
+            const parsed = rowToBitacoraEntry(b);
+            if (!parsed) return;
             if (!bitacorasMap[b.orden_id]) bitacorasMap[b.orden_id] = [];
-            
-            const datePortion = b.fecha ? b.fecha.substring(0, 10) : '';
-            
-            let tecnico = b.tecnico;
-            let nota = b.nota || '';
-            let realizado = (b.realizado !== undefined && b.realizado !== null) ? b.realizado : true;
-            let programadoEntrada = b.programado_entrada || null;
-            let programadoSalida = b.programado_salida || null;
-            let desviacion = b.desviacion || null;
-            let asignadoPorName = b.asignado_por || null;
-
-            if (nota.includes('[Realizado: ')) {
-              const match = nota.match(/(?:\r?\n|^)\[Realizado: (.*?)\]/);
-              if (match) {
-                if (b.realizado === undefined || b.realizado === null) realizado = match[1] === 'true';
-                nota = nota.replace(/(?:\r?\n|^)\[Realizado: (.*?)\]/g, '');
-              }
-            } else if (b.realizado === undefined || b.realizado === null) {
-              const esPendiente = nota.includes('Programado por supervisor') || nota.includes('Pendiente de llenado');
-              realizado = !esPendiente;
-            }
-
-            // Detección inteligente de avance real reportado si por error de asignación venía en false
-            if (realizado === false && nota) {
-              const notaLimpia = nota.replace(/(?:\r?\n|^)\[.*?\]/g, '').trim();
-              if (notaLimpia && !notaLimpia.includes('Programado por supervisor') && !notaLimpia.includes('Pendiente de llenado') && notaLimpia.length > 15) {
-                realizado = true;
-              }
-            }
-
-            if (nota.includes('[Prog: ')) {
-              const match = nota.match(/(?:\r?\n|^)\[Prog: (.*?)-(.*?)\]/);
-              if (match) {
-                programadoEntrada = match[1];
-                programadoSalida = match[2];
-                nota = nota.replace(/(?:\r?\n|^)\[Prog: (.*?)-(.*?)\]/g, '');
-              }
-            }
-
-            if (nota.includes('[Desv: ')) {
-              const match = nota.match(/(?:\r?\n|^)\[Desv: (.*?)\]/);
-              if (match) {
-                desviacion = match[1];
-                nota = nota.replace(/(?:\r?\n|^)\[Desv: (.*?)\]/g, '');
-              }
-            }
-
-            if (nota.includes('[Técnico: ')) {
-              const match = nota.match(/(?:\r?\n|^)\[Técnico: (.*?)\]/);
-              if (match) {
-                if (!tecnico) tecnico = match[1];
-                nota = nota.replace(/(?:\r?\n|^)\[Técnico: (.*?)\]/g, '');
-              }
-            }
-
-            if (nota.includes('[AsignadoPor: ')) {
-              const match = nota.match(/(?:\r?\n|^)\[AsignadoPor: (.*?)\]/);
-              if (match) {
-                if (!asignadoPorName) asignadoPorName = match[1];
-                nota = nota.replace(/(?:\r?\n|^)\[AsignadoPor: (.*?)\]/g, '');
-              }
-            }
-
-            bitacorasMap[b.orden_id].push({
-              id: b.id,
-              fecha: datePortion,
-              tecnico: tecnico,
-              nota: nota,
-              entrada: b.entrada,
-              salida: b.salida,
-              hora_inicio: b.hora_inicio,
-              horas_traslado: b.horas_traslado,
-              programadoHorasTraslado: b.programado_horas_traslado,
-              hora_fin_regreso: b.hora_fin_regreso,
-              horas_regreso: b.horas_regreso,
-              programadoHorasRegreso: b.programado_horas_regreso,
-              tipo: b.tipo || 'Servicio',
-              realizado: realizado,
-              programadoEntrada: programadoEntrada,
-              programadoSalida: programadoSalida,
-              desviacion: desviacion,
-              asignadoPorName: asignadoPorName
-            });
+            bitacorasMap[b.orden_id].push(parsed);
           });
         }
 
@@ -5169,16 +5450,25 @@ window.cargarDatosDeSupabase = function() {
 
         try {
           const localOrdenes = JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+          const pendingOrdUpsertIds = new Set(pendingOrdenes.filter(item => item.action === 'upsert' && item.data?.id).map(item => item.data.id));
+          const pendingDeletedBitIds = new Set(
+            queue
+              .filter(item => item.action === 'delete' && (item.table === 'orden_bitacora' || item.table === 'calendario_eventos') && item.data?.id)
+              .map(item => String(item.data.id).replace(/^bit-/, ''))
+          );
           
-          // 1. Fusionar bitácoras y técnicos locales en las órdenes remotas para nunca perder avances locales
+          // 1. Fusionar bitácoras y técnicos locales en las órdenes remotas sin resucitar asignaciones eliminadas en Supabase
           mapped.forEach(ord => {
             const localOrd = localOrdenes.find(lo => lo && (lo.id === ord.id || (lo.folio && ord.folio && String(lo.folio).trim().toLowerCase() === String(ord.folio).trim().toLowerCase())));
             if (localOrd) {
+              const ordHasPendingLocalChanges = !bitacoraLoadedFromDb || localOrd._synced === false || pendingOrdUpsertIds.has(ord.id);
               if (Array.isArray(localOrd.bitacora) && localOrd.bitacora.length > 0) {
                 if (!Array.isArray(ord.bitacora)) ord.bitacora = [];
                 localOrd.bitacora.forEach(lb => {
                   if (!lb) return;
                   const lbId = lb.id;
+                  const cleanLbId = String(lbId || '').replace(/^bit-/, '');
+                  if (cleanLbId && pendingDeletedBitIds.has(cleanLbId)) return;
                   const lbDate = lb.fecha ? lb.fecha.substring(0, 10) : '';
                   const lbTec = (lb.tecnico || '').trim().toLowerCase();
                   const matchIdx = ord.bitacora.findIndex(rb => {
@@ -5188,14 +5478,17 @@ window.cargarDatosDeSupabase = function() {
                     return lbDate && rbDate && lbDate === rbDate && lbTec && rbTec && (lbTec === rbTec || lbTec.includes(rbTec) || rbTec.includes(lbTec));
                   });
                   if (matchIdx === -1) {
-                    ord.bitacora.push(lb);
+                    // Solo preservar registros ausentes en Supabase si la orden tiene cambios locales sin subir o si no se pudo cargar orden_bitacora
+                    if (ordHasPendingLocalChanges || lb._unsynced === true) {
+                      ord.bitacora.push(lb);
+                    }
                   } else {
                     const rb = ord.bitacora[matchIdx];
-                    const localHasReport = lb.realizado === true || (lb.nota && lb.nota.length > 15 && !lb.nota.includes('Programado por supervisor') && !lb.nota.includes('Pendiente de llenado'));
+                    const localHasReport = lb.realizado === true || (lb.realizado !== false && lb.nota && lb.nota.length > 15 && !lb.nota.includes('Programado por supervisor') && !lb.nota.includes('Pendiente de llenado'));
                     const remoteIsTemplate = rb.realizado === false || !rb.nota || rb.nota.includes('Programado por supervisor') || rb.nota.includes('Pendiente de llenado');
                     if (localHasReport && (remoteIsTemplate || !rb.realizado)) {
                       ord.bitacora[matchIdx] = { ...rb, ...lb, realizado: true };
-                    } else if (lb.realizado && !rb.realizado) {
+                    } else if (lb.realizado === true && !rb.realizado) {
                       ord.bitacora[matchIdx] = { ...rb, ...lb, realizado: true };
                     }
                   }
@@ -5232,22 +5525,40 @@ window.cargarDatosDeSupabase = function() {
                 ord.tecnico = localOrd.tecnico;
               }
 
-              // Preservar firmas locales si en remoto están vacías
+              // Preservar firmas locales si en remoto están vacías y auto-recuperar subida pendiente a Supabase
+              let recoveredLocalFirma = false;
               if (!ord.firma_tecnico_base64 && localOrd.firma_tecnico_base64 && localOrd.firma_tecnico_base64 !== '__DELETED__') {
                 ord.firma_tecnico_base64 = localOrd.firma_tecnico_base64;
                 ord.firma_tecnico_nombre = localOrd.firma_tecnico_nombre || ord.firma_tecnico_nombre;
                 ord.firma_tecnico_fecha = localOrd.firma_tecnico_fecha || ord.firma_tecnico_fecha;
+                recoveredLocalFirma = true;
               }
               if (!ord.firma_cliente_base64 && localOrd.firma_cliente_base64 && localOrd.firma_cliente_base64 !== '__DELETED__') {
                 ord.firma_cliente_base64 = localOrd.firma_cliente_base64;
                 ord.firma_cliente_nombre = localOrd.firma_cliente_nombre || ord.firma_cliente_nombre;
                 ord.firma_cliente_fecha = localOrd.firma_cliente_fecha || ord.firma_cliente_fecha;
+                recoveredLocalFirma = true;
               }
+              if (recoveredLocalFirma) {
+                if (typeof calcularEstadoOrden === 'function' && String(ord.estado || '').toLowerCase() !== 'cerrada') {
+                  ord.estado = calcularEstadoOrden(ord);
+                }
+                ord._synced = false;
+                addToSyncQueue('ordenes', 'upsert', ord);
+                try {
+                  syncOrdenFirmaDirecta(ord).then(r => {
+                    if (r && r.ok) removeFromSyncQueue('ordenes', ord.id);
+                  }).catch(() => {});
+                } catch (eRecF) {}
+              }
+              let recoveredLocalMedia = false;
               if (!ord.cierre_papel_pdf && localOrd.cierre_papel_pdf) {
                 ord.cierre_papel_pdf = localOrd.cierre_papel_pdf;
                 ord.cierre_papel_motivo = localOrd.cierre_papel_motivo || ord.cierre_papel_motivo;
                 ord.cierre_papel_usuario = localOrd.cierre_papel_usuario || ord.cierre_papel_usuario;
                 ord.cierre_papel_fecha = localOrd.cierre_papel_fecha || ord.cierre_papel_fecha;
+                ord.cierre_papel_tecnicos_horas = localOrd.cierre_papel_tecnicos_horas || ord.cierre_papel_tecnicos_horas;
+                recoveredLocalMedia = true;
               }
 
               // Preservar jornadas de trabajo locales (dias de lunes a domingo) si en remoto están vacías
@@ -5269,7 +5580,15 @@ window.cargarDatosDeSupabase = function() {
 
               // Preservar y fusionar evidencias fotográficas locales (evitar pérdida en descargas de background sync)
               if (localOrd.evidencias) {
+                const prevEvStr = JSON.stringify(ord.evidencias || {});
                 ord.evidencias = mergeEvidencias(ord.evidencias, localOrd.evidencias);
+                const hasDataEv =
+                  (typeof ord.evidencias?.fotoInicio === 'string' && ord.evidencias.fotoInicio.startsWith('data:')) ||
+                  (typeof ord.evidencias?.fotoFin === 'string' && ord.evidencias.fotoFin.startsWith('data:')) ||
+                  (Array.isArray(ord.evidencias?.adicionales) && ord.evidencias.adicionales.some(u => typeof u === 'string' && u.startsWith('data:')));
+                if (hasDataEv || JSON.stringify(ord.evidencias || {}) !== prevEvStr) {
+                  recoveredLocalMedia = true;
+                }
               }
 
               // Preservar fotos de refacciones utilizadas si en remoto vienen sin foto
@@ -5279,9 +5598,17 @@ window.cargarDatosDeSupabase = function() {
                     const lr = localOrd.ref_utilizadas.find(x => x && (x.id === r.id || x.descripcion === r.descripcion));
                     if (lr && lr.fotoUrl) {
                       r.fotoUrl = lr.fotoUrl;
+                      if (typeof lr.fotoUrl === 'string' && lr.fotoUrl.startsWith('data:')) {
+                        recoveredLocalMedia = true;
+                      }
                     }
                   }
                 });
+              }
+
+              if (recoveredLocalMedia) {
+                ord._synced = false;
+                addToSyncQueue('ordenes', 'upsert', ord);
               }
             }
           });
@@ -5655,13 +5982,23 @@ window.cargarDatosDeSupabase = function() {
         }
 
         if (spDb && !spErr) {
-          const mapped = spDb.map(rowToServicioPreventivo);
+          let mapped = spDb.map(rowToServicioPreventivo);
           if (mapped.length === 0 && localSP.length > 0) {
             console.log(`[Sync] Migrando ${localSP.length} servicios preventivos locales a Supabase...`);
             for (const lsp of localSP) {
               if (window.pushToSupabase) window.pushToSupabase('servicios_preventivos', lsp);
             }
           } else {
+            const pendingSP = getSyncQueue().filter(item => item && item.table === 'servicios_preventivos');
+            pendingSP.forEach(item => {
+              if (item.action === 'upsert' && item.data && item.data.id) {
+                const idx = mapped.findIndex(x => x && x.id === item.data.id);
+                if (idx > -1) mapped[idx] = item.data;
+                else mapped.unshift(item.data);
+              } else if (item.action === 'delete' && item.data && item.data.id) {
+                mapped = mapped.filter(x => x && x.id !== item.data.id);
+              }
+            });
             localStorage.setItem('sapi_servicios_preventivos', JSON.stringify(mapped));
             window.serviciosPreventivos = mapped;
             if (typeof window.renderServiciosPreventivos === 'function' && document.getElementById('view-rentas')?.classList.contains('active')) {
@@ -5700,13 +6037,23 @@ window.cargarDatosDeSupabase = function() {
         }
 
         if (snpDb && !snpErr) {
-          const mapped = snpDb.map(rowToServicioNoPreventivo);
+          let mapped = snpDb.map(rowToServicioNoPreventivo);
           if (mapped.length === 0 && localSNP.length > 0) {
             console.log(`[Sync] Migrando ${localSNP.length} servicios no preventivos locales a Supabase...`);
             for (const lsnp of localSNP) {
               if (window.pushToSupabase) window.pushToSupabase('servicios_no_preventivos', lsnp);
             }
           } else {
+            const pendingSNP = getSyncQueue().filter(item => item && item.table === 'servicios_no_preventivos');
+            pendingSNP.forEach(item => {
+              if (item.action === 'upsert' && item.data && item.data.id) {
+                const idx = mapped.findIndex(x => x && x.id === item.data.id);
+                if (idx > -1) mapped[idx] = item.data;
+                else mapped.unshift(item.data);
+              } else if (item.action === 'delete' && item.data && item.data.id) {
+                mapped = mapped.filter(x => x && x.id !== item.data.id);
+              }
+            });
             localStorage.setItem('sapi_servicios_no_preventivos', JSON.stringify(mapped));
             window.serviciosNoPreventivos = mapped;
             if (typeof window.renderServiciosNoPreventivos === 'function' && document.getElementById('view-rentas')?.classList.contains('active')) {
@@ -6084,41 +6431,154 @@ function setupRealtime() {
 
       } else if (tableName === 'ordenes') {
         let mapped = [];
+        const current = window._supaOrdenes || JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+        const mergeSubEntities = (orden, oldOrd) => {
+          if (!oldOrd) return orden;
+          orden.ref_necesarias = (orden.ref_necesarias && orden.ref_necesarias.length > 0) ? orden.ref_necesarias : (oldOrd.ref_necesarias || []);
+          orden.ref_utilizadas = (orden.ref_utilizadas && orden.ref_utilizadas.length > 0) ? orden.ref_utilizadas : (oldOrd.ref_utilizadas || []);
+          orden.bitacora = oldOrd.bitacora || [];
+          if (!orden.firma_tecnico_base64) orden.firma_tecnico_base64 = oldOrd.firma_tecnico_base64;
+          if (!orden.firma_cliente_base64) orden.firma_cliente_base64 = oldOrd.firma_cliente_base64;
+          if (!orden.firma_cliente_nombre) orden.firma_cliente_nombre = oldOrd.firma_cliente_nombre;
+          if (!orden.firma_cliente_fecha) orden.firma_cliente_fecha = oldOrd.firma_cliente_fecha;
+          if (!orden.firma_tecnico_fecha) orden.firma_tecnico_fecha = oldOrd.firma_tecnico_fecha;
+          if (!orden.evidencias || Object.keys(orden.evidencias).length === 0) {
+            orden.evidencias = oldOrd.evidencias || {};
+          }
+          return orden;
+        };
         if (!isFallback) {
-          const current = window._supaOrdenes || JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
           if (payload.eventType === 'DELETE') {
             mapped = current.filter(o => o.id !== payload.old.id);
           } else {
             const orden = rowToOrden(payload.new);
             const idx = current.findIndex(o => o.id === orden.id);
             if (idx > -1) {
-              const oldOrd = current[idx];
-              // Preservar sub-entidades locales que no vienen en el payload de la tabla de órdenes
-              orden.ref_necesarias = oldOrd.ref_necesarias || [];
-              orden.ref_utilizadas = oldOrd.ref_utilizadas || [];
-              orden.bitacora = oldOrd.bitacora || [];
-              if (!orden.firma_tecnico_base64) orden.firma_tecnico_base64 = oldOrd.firma_tecnico_base64;
-              if (!orden.firma_cliente_base64) orden.firma_cliente_base64 = oldOrd.firma_cliente_base64;
-              if (!orden.firma_cliente_nombre) orden.firma_cliente_nombre = oldOrd.firma_cliente_nombre;
-              if (!orden.firma_cliente_fecha) orden.firma_cliente_fecha = oldOrd.firma_cliente_fecha;
-              if (!orden.firma_tecnico_fecha) orden.firma_tecnico_fecha = oldOrd.firma_tecnico_fecha;
-              if (!orden.evidencias || Object.keys(orden.evidencias).length === 0) {
-                orden.evidencias = oldOrd.evidencias || {};
-              }
-              current[idx] = orden;
+              current[idx] = mergeSubEntities(orden, current[idx]);
             } else {
               current.unshift(orden);
             }
             mapped = current;
           }
         } else {
-          mapped = data.map(rowToOrden);
+          const oldById = new Map((current || []).filter(o => o && o.id).map(o => [o.id, o]));
+          mapped = (data || []).map(row => {
+            const orden = rowToOrden(row);
+            return mergeSubEntities(orden, oldById.get(orden.id));
+          });
         }
         localStorage.setItem('sapi_ordenes', JSON.stringify(mapped));
         window._supaOrdenes = mapped;
         window.ordenes = mapped;
         if (typeof ordenes !== 'undefined') {
           ordenes = mapped;
+        }
+
+      } else if (tableName === 'orden_bitacora') {
+        const current = window._supaOrdenes || JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+        let affectedOrdId = null;
+        if (!isFallback) {
+          if (payload.eventType === 'DELETE') {
+            const delId = payload.old && payload.old.id;
+            const cleanDelId = String(delId || '').replace(/^bit-/, '');
+            if (cleanDelId) {
+              current.forEach(o => {
+                if (o && Array.isArray(o.bitacora)) {
+                  const beforeLen = o.bitacora.length;
+                  o.bitacora = o.bitacora.filter(b => b && b.id !== delId && String(b.id || '').replace(/^bit-/, '') !== cleanDelId);
+                  if (o.bitacora.length !== beforeLen) affectedOrdId = o.id;
+                }
+              });
+            }
+          } else if (payload.new) {
+            const entry = rowToBitacoraEntry(payload.new);
+            const targetOrdId = payload.new.orden_id;
+            if (entry && targetOrdId) {
+              const ord = current.find(o => o && o.id === targetOrdId);
+              if (ord) {
+                if (!Array.isArray(ord.bitacora)) ord.bitacora = [];
+                const cleanEntryId = String(entry.id || '').replace(/^bit-/, '');
+                const bIdx = ord.bitacora.findIndex(b => b && (b.id === entry.id || String(b.id || '').replace(/^bit-/, '') === cleanEntryId));
+                if (bIdx > -1) {
+                  ord.bitacora[bIdx] = { ...ord.bitacora[bIdx], ...entry };
+                } else {
+                  ord.bitacora.push(entry);
+                }
+                affectedOrdId = ord.id;
+              }
+            }
+          }
+        } else if (Array.isArray(data)) {
+          const bitMap = {};
+          data.forEach(row => {
+            const parsed = rowToBitacoraEntry(row);
+            if (!parsed || !row.orden_id) return;
+            if (!bitMap[row.orden_id]) bitMap[row.orden_id] = [];
+            bitMap[row.orden_id].push(parsed);
+          });
+          current.forEach(o => {
+            if (o && o.id) o.bitacora = bitMap[o.id] || [];
+          });
+          affectedOrdId = window.currentDetalleOrdenId || null;
+        }
+        localStorage.setItem('sapi_ordenes', JSON.stringify(current));
+        window._supaOrdenes = current;
+        window.ordenes = current;
+        if (typeof ordenes !== 'undefined') {
+          ordenes = current;
+        }
+        if (affectedOrdId && typeof document !== 'undefined') {
+          if (window.currentDetalleOrdenId === affectedOrdId && document.getElementById('modal-detalle-overlay')?.classList.contains('open')) {
+            if (typeof window.verDetalle === 'function') window.verDetalle(affectedOrdId);
+          }
+          if (document.getElementById('view-calendario')?.classList.contains('active') && typeof window.renderCalendario === 'function') {
+            window.renderCalendario();
+          }
+        }
+
+      } else if (tableName === 'orden_firmas') {
+        const current = window._supaOrdenes || JSON.parse(localStorage.getItem('sapi_ordenes') || '[]');
+        let affectedOrdId = null;
+        const applyFirmaRow = (f) => {
+          if (!f || !f.orden_id) return;
+          const ord = current.find(o => o && o.id === f.orden_id);
+          if (!ord) return;
+          if (f.firma_tecnico_url) {
+            ord.firma_tecnico_base64 = f.firma_tecnico_url;
+            ord.firma_tecnico_fecha = f.fecha_firma || ord.firma_tecnico_fecha;
+          } else if (f.firma_tecnico_url === null && ord.firma_tecnico_base64 && !String(ord.firma_tecnico_base64).startsWith('data:')) {
+            ord.firma_tecnico_base64 = null;
+          }
+          if (f.firma_cliente_url) {
+            ord.firma_cliente_base64 = f.firma_cliente_url;
+            ord.firma_cliente_nombre = f.nombre_firmante || ord.firma_cliente_nombre;
+            ord.firma_cliente_fecha = f.fecha_firma || ord.firma_cliente_fecha;
+          } else if (f.firma_cliente_url === null && ord.firma_cliente_base64 && !String(ord.firma_cliente_base64).startsWith('data:')) {
+            ord.firma_cliente_base64 = null;
+          }
+          if (typeof calcularEstadoOrden === 'function' && String(ord.estado || '').toLowerCase() !== 'cerrada') {
+            ord.estado = calcularEstadoOrden(ord);
+          }
+          affectedOrdId = ord.id;
+        };
+        if (!isFallback) {
+          if (payload.eventType !== 'DELETE' && payload.new) {
+            applyFirmaRow(payload.new);
+          }
+        } else if (Array.isArray(data)) {
+          data.forEach(applyFirmaRow);
+          affectedOrdId = window.currentDetalleOrdenId || affectedOrdId;
+        }
+        localStorage.setItem('sapi_ordenes', JSON.stringify(current));
+        window._supaOrdenes = current;
+        window.ordenes = current;
+        if (typeof ordenes !== 'undefined') {
+          ordenes = current;
+        }
+        if (affectedOrdId && typeof document !== 'undefined') {
+          if (window.currentDetalleOrdenId === affectedOrdId && document.getElementById('modal-detalle-overlay')?.classList.contains('open')) {
+            if (typeof window.verDetalle === 'function') window.verDetalle(affectedOrdId);
+          }
         }
 
       } else if (tableName === 'clara_transactions') {
@@ -6445,6 +6905,8 @@ function setupRealtime() {
     window.supabaseRealtimeChannel = window.supabaseClient.channel('custom-all-channel')
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tickets' }, (payload) => handleUpdate('tickets', payload))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'ordenes' }, (payload) => handleUpdate('ordenes', payload))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orden_bitacora' }, (payload) => handleUpdate('orden_bitacora', payload))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orden_firmas' }, (payload) => handleUpdate('orden_firmas', payload))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rentas' }, (payload) => handleUpdate('rentas', payload))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'servicios_preventivos' }, (payload) => handleUpdate('servicios_preventivos', payload))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'servicios_no_preventivos' }, (payload) => handleUpdate('servicios_no_preventivos', payload))

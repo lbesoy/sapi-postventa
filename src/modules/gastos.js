@@ -4534,6 +4534,7 @@ window.guardarGasto = function(e) {
     estado: 'Pendiente',
     comentariosAprobacion: null,
     esPrueba: isTestModeActive(),
+    _synced: false,
     fechaCreacion: isNew ? new Date().toISOString() : (gastos.find(x => x.id === idInput)?.fechaCreacion || new Date().toISOString())
   };
 
@@ -4562,7 +4563,13 @@ window.guardarGasto = function(e) {
     window.trackTelemetryEvent(act, { categoria: gasto.categoria, monto: gasto.monto, descripcion: gasto.descripcion });
   }
 
-  mostrarNotificacion(isNew ? 'Gasto registrado correctamente' : 'Gasto actualizado correctamente', 'success');
+  const isOfflineGasto = (typeof navigator !== 'undefined' && !navigator.onLine) || !window.supabaseClient;
+  mostrarNotificacion(
+    isOfflineGasto
+      ? 'Gasto guardado en el dispositivo (sin conexión). Se sincronizará automáticamente.'
+      : (isNew ? 'Gasto registrado correctamente' : 'Gasto actualizado correctamente'),
+    isOfflineGasto ? 'warning' : 'success'
+  );
   window.cerrarModalGasto();
   window.renderGastos();
 };

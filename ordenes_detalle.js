@@ -417,19 +417,38 @@ async function subirEvidenciaFoto(ordenId, tipo, inputEl) {
     }
 
     o.evidencias = freshOrd.evidencias;
+    freshOrd._synced = false;
+    o._synced = false;
 
     safeSetJSON('sapi_ordenes', (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) ? ordenes : [freshOrd]);
-    if (window.pushToSupabase) {
-      await window.pushToSupabase('ordenes', freshOrd);
+    if (savedOffline && typeof window.addToSyncQueue === 'function') {
+      window.addToSyncQueue('ordenes', 'upsert', freshOrd);
     }
+
+    let pushRes = null;
+    let pushFailed = false;
+    if (window.pushToSupabase) {
+      try {
+        pushRes = await window.pushToSupabase('ordenes', freshOrd);
+      } catch (ePush) {
+        pushFailed = true;
+        console.warn('[subirEvidenciaFoto] Error sincronizando evidencia:', ePush?.message || ePush);
+        if (typeof window.addToSyncQueue === 'function') window.addToSyncQueue('ordenes', 'upsert', freshOrd);
+      }
+    }
+
+    const isPendingCloud = savedOffline || pushFailed || Boolean(pushRes && (pushRes.offlineQueued || pushRes.partialSync)) || (typeof publicUrl === 'string' && publicUrl.startsWith('data:'));
 
     if (window.trackTelemetryEvent) {
       const labelFoto = tipo === 'fotoInicio' ? 'Foto de Inicio' : (tipo === 'fotoFin' ? 'Foto de Fin' : 'Foto Adicional');
-      window.trackTelemetryEvent('Carga de Evidencia', { id: ordenId, folio: o.folio, tipo: labelFoto });
+      window.trackTelemetryEvent('Carga de Evidencia', { id: ordenId, folio: o.folio, tipo: labelFoto, pendingCloud: isPendingCloud });
     }
 
     if (window.mostrarNotificacion) {
-      window.mostrarNotificacion(savedOffline ? 'Evidencia guardada localmente (Offline)' : 'Evidencia fotográfica subida correctamente.', 'success');
+      window.mostrarNotificacion(
+        isPendingCloud ? 'Evidencia guardada en el dispositivo. Pendiente de subir a la nube al recuperar conexión.' : 'Evidencia fotográfica subida correctamente.',
+        isPendingCloud ? 'warning' : 'success'
+      );
     }
 
     verDetalle(ordenId);
@@ -516,14 +535,32 @@ window.tomarFotoNativaEvidencia = async function(ordenId, tipo) {
     }
 
     o.evidencias = freshOrd.evidencias;
+    freshOrd._synced = false;
+    o._synced = false;
     safeSetJSON('sapi_ordenes', (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) ? ordenes : [freshOrd]);
-
-    if (window.pushToSupabase) {
-      await window.pushToSupabase('ordenes', freshOrd);
+    if (savedOffline && typeof window.addToSyncQueue === 'function') {
+      window.addToSyncQueue('ordenes', 'upsert', freshOrd);
     }
 
+    let pushRes = null;
+    let pushFailed = false;
+    if (window.pushToSupabase) {
+      try {
+        pushRes = await window.pushToSupabase('ordenes', freshOrd);
+      } catch (ePush) {
+        pushFailed = true;
+        console.warn('[tomarFotoNativaEvidencia] Error sincronizando evidencia:', ePush?.message || ePush);
+        if (typeof window.addToSyncQueue === 'function') window.addToSyncQueue('ordenes', 'upsert', freshOrd);
+      }
+    }
+
+    const isPendingCloud = savedOffline || pushFailed || Boolean(pushRes && (pushRes.offlineQueued || pushRes.partialSync)) || (typeof publicUrl === 'string' && publicUrl.startsWith('data:'));
+
     if (window.mostrarNotificacion) {
-      window.mostrarNotificacion(savedOffline ? 'Evidencia guardada localmente (Offline)' : 'Foto capturada con cámara y guardada.', 'success');
+      window.mostrarNotificacion(
+        isPendingCloud ? 'Evidencia guardada en el dispositivo. Pendiente de subir a la nube al recuperar conexión.' : 'Foto capturada con cámara y guardada.',
+        isPendingCloud ? 'warning' : 'success'
+      );
     }
 
     verDetalle(ordenId);
@@ -746,7 +783,7 @@ function verDetalle(id) {
                 safeSetJSON('sapi_ordenes', ordenes);
               }
               if (window.pushToSupabase) {
-                window.pushToSupabase('ordenes', { id: ordenTarget.id, reembolso_km: true });
+                window.pushToSupabase('ordenes', ordenTarget);
               }
               const currentTitle = document.getElementById('detalle-title')?.textContent || '';
               if (currentTitle.includes(ordenTarget.folio || String(ordenTarget.id).slice(0,8))) {
@@ -799,15 +836,7 @@ function verDetalle(id) {
             safeSetJSON('sapi_ordenes', ordenes);
           }
           if (window.pushToSupabase) {
-            window.pushToSupabase('ordenes', {
-              id: o.id,
-              equipo: o.equipo,
-              maquinaria_id: o.maquinaria_id,
-              modelo: o.modelo,
-              serie: o.serie,
-              marca: o.marca,
-              eco: o.eco
-            });
+            window.pushToSupabase('ordenes', o);
           }
         }
       }
@@ -912,75 +941,111 @@ function verDetalle(id) {
     const currentUser = (typeof usuarios !== 'undefined' && Array.isArray(usuarios)) ? usuarios.find(u => u && u.id === currentSession.userId) : null;
     const miTecnicoNombre = currentUser ? currentUser.nombre : (currentSession.nombre || '');
 
+    const isBitUuid = (s) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(s || '').trim());
+    const resolveBitacoraTecnico = (rawTec, fallback = 'Sin asignar') => {
+      if (!rawTec) return fallback;
+      const raw = String(rawTec).trim();
+      if (!raw) return fallback;
+      if (typeof window !== 'undefined' && typeof window.resolveTecnicoNombre === 'function') {
+        const r = window.resolveTecnicoNombre(raw);
+        if (r && !isBitUuid(r)) return r;
+      }
+      if (typeof safeResolveTecnicoNombre === 'function') {
+        const r = safeResolveTecnicoNombre(raw);
+        if (r && !isBitUuid(r)) return r;
+      }
+      const uList = (typeof window !== 'undefined' && Array.isArray(window.usuarios))
+        ? window.usuarios
+        : ((typeof usuarios !== 'undefined' && Array.isArray(usuarios)) ? usuarios : []);
+      const tList = (typeof window !== 'undefined' && Array.isArray(window.tecnicosDb))
+        ? window.tecnicosDb
+        : ((typeof tecnicosDb !== 'undefined' && Array.isArray(tecnicosDb)) ? tecnicosDb : []);
+      const hit = uList.find(u => u && (u.id === raw || u.nombre === raw)) || tList.find(t => t && (t.id === raw || t.nombre === raw));
+      if (hit && hit.nombre) return hit.nombre;
+      return isBitUuid(raw) ? fallback : raw;
+    };
+
     let items = [...(o.bitacora || [])];
-    // Mostrar todo el historial de la orden sin ocultar las bitácoras registradas por otros compañeros de equipo
+    // Mostrar todo el historial y programación de la orden sin ocultar registros de compañeros de equipo
 
     // Unificación inteligente reactiva con eventos de calendario
     try {
       const localEventos = JSON.parse(localStorage.getItem('sapi_calendario_eventos') || '[]');
-      const normStr = s => (s || '').toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
       localEventos.forEach(ev => {
-        if (ev.ordenId === o.id) {
-          if (isTecnico) {
-            const isMatch = (typeof matchTecnico === 'function' ? matchTecnico(ev.tecnicoNombre, miTecnicoNombre) : false) ||
-                            (window.matchTecnico ? window.matchTecnico(ev.tecnicoNombre, miTecnicoNombre) : false) ||
-                            Boolean(currentSession.userId && (ev.tecnicoId === currentSession.userId || ev.tecnico === currentSession.userId));
-            if (!isMatch) {
-              return;
-            }
-          }
+        if (ev && ev.ordenId === o.id) {
           // Extraer fecha local simple (YYYY-MM-DD)
           let fISO = '';
+          let utcDate = '';
+          let utcEnt = '';
           if (ev.fechaInicio || ev.start) {
-            const dateVal = ev.fechaInicio || ev.start;
+            const dateVal = String(ev.fechaInicio || ev.start);
             if (dateVal.includes('T')) {
               const dI = new Date(dateVal);
-              fISO = `${dI.getFullYear()}-${String(dI.getMonth() + 1).padStart(2, '0')}-${String(dI.getDate()).padStart(2, '0')}`;
+              if (!isNaN(dI.getTime())) {
+                fISO = `${dI.getFullYear()}-${String(dI.getMonth() + 1).padStart(2, '0')}-${String(dI.getDate()).padStart(2, '0')}`;
+                if (/(?:Z|[+-]00:00)$/i.test(dateVal)) {
+                  utcDate = dateVal.substring(0, 10);
+                  utcEnt = dateVal.split('T')[1].substring(0, 5);
+                }
+              }
             } else {
               fISO = dateVal.substring(0, 10);
             }
           }
           if (!fISO) return;
 
-          // Extraer horas de entrada y salida locales
-          let ent = '';
-          let sal = '';
+          // Extraer horas de entrada y salida locales (prefiriendo campos explícitos si existen)
+          let ent = ev.entrada ? String(ev.entrada).substring(0, 5) : '';
+          let sal = ev.salida ? String(ev.salida).substring(0, 5) : '';
           try {
-            if (ev.fechaInicio || ev.start) {
-              const dateVal = ev.fechaInicio || ev.start;
+            if (!ent && (ev.fechaInicio || ev.start)) {
+              const dateVal = String(ev.fechaInicio || ev.start);
               if (dateVal.includes('T')) {
                 const dI = new Date(dateVal);
-                ent = `${String(dI.getHours()).padStart(2, '0')}:${String(dI.getMinutes()).padStart(2, '0')}`;
+                if (!isNaN(dI.getTime())) {
+                  ent = `${String(dI.getHours()).padStart(2, '0')}:${String(dI.getMinutes()).padStart(2, '0')}`;
+                }
               }
             }
-            if (ev.fechaFin || ev.end) {
-              const dateVal = ev.fechaFin || ev.end;
+            if (!sal && (ev.fechaFin || ev.end)) {
+              const dateVal = String(ev.fechaFin || ev.end);
               if (dateVal.includes('T')) {
                 const dF = new Date(dateVal);
-                sal = `${String(dF.getHours()).padStart(2, '0')}:${String(dF.getMinutes()).padStart(2, '0')}`;
+                if (!isNaN(dF.getTime())) {
+                  sal = `${String(dF.getHours()).padStart(2, '0')}:${String(dF.getMinutes()).padStart(2, '0')}`;
+                }
               }
             }
           } catch(e){}
 
-          // Verificar si ya existe en la bitácora (limpiando prefijo bit- y normalizando fechas/técnico)
+          const evTecResolved = resolveBitacoraTecnico(ev.tecnicoNombre || ev.tecnicoId, 'Sin asignar');
+
+          // Verificar si ya existe en la bitácora (limpiando prefijo bit- y contemplando registros históricos con desfase UTC)
           const cleanEvId = String(ev.id || '').replace(/^bit-/, '');
           const existe = items.some(b => {
+            if (!b) return false;
             const cleanBId = String(b.id || '').replace(/^bit-/, '');
-            if (cleanBId === cleanEvId || b.id === ev.id) return true;
-            const bDate = b.fecha ? (b.fecha.includes('T') ? b.fecha.split('T')[0] : b.fecha) : '';
-            const matchT = (typeof matchTecnico === 'function' ? matchTecnico(b.tecnico, ev.tecnicoNombre) : false) ||
-                           (window.matchTecnico ? window.matchTecnico(b.tecnico, ev.tecnicoNombre) : false) ||
+            if (cleanEvId && cleanBId && (cleanBId === cleanEvId || b.id === ev.id)) return true;
+            const bDate = b.fecha ? (String(b.fecha).includes('T') ? String(b.fecha).split('T')[0] : String(b.fecha)) : '';
+            const bTecResolved = resolveBitacoraTecnico(b.tecnico, '');
+            const matchT = (typeof matchTecnico === 'function' ? matchTecnico(bTecResolved, evTecResolved) : false) ||
+                           (window.matchTecnico ? window.matchTecnico(bTecResolved, evTecResolved) : false) ||
+                           bTecResolved === evTecResolved ||
                            b.tecnico === ev.tecnicoNombre;
-            return bDate === fISO && matchT && b.entrada === ent;
+            const sameDay = bDate === fISO || (utcDate && bDate === utcDate);
+            const sameTime = !ent || !b.entrada || b.entrada === ent || (utcEnt && b.entrada === utcEnt);
+            return sameDay && matchT && sameTime;
           });
           
           if (!existe) {
             const evDesc = (ev.descripcion || '').trim();
-            const esAvanceReal = evDesc && !evDesc.includes('Programado por supervisor') && !evDesc.includes('Pendiente de llenado') && evDesc.length > 15;
+            const esPlantilla = !evDesc || evDesc.includes('Programado por supervisor') || evDesc.includes('Pendiente de llenado');
+            const esAvanceReal = !esPlantilla && evDesc.length > 15 && ev.realizado !== false;
             items.push({
               id: ev.id,
               fecha: fISO,
-              tecnico: ev.tecnicoNombre || 'Sin Asignar',
+              tecnico: evTecResolved,
+              tecnicoId: ev.tecnicoId || null,
               nota: ev.descripcion || "Programado por supervisor. Pendiente de llenado por el técnico.",
               entrada: ent,
               salida: sal,
@@ -992,15 +1057,34 @@ function verDetalle(id) {
       });
     } catch(e){}
 
-    // Separar pendientes de realizados (protección: si contiene un avance real de trabajo, es realizado)
+    // Separar pendientes de realizados: respetar realizado === false salvo evidencia real de campo (desviación/firmas/fotos)
     const pendientes = items.filter(b => {
+      if (!b) return false;
       if (b.realizado === true) return false;
+      const hasFieldEvidence = Boolean(
+        b.desviacion ||
+        (b.firma_tecnico_url && b.firma_tecnico_url !== '__DELETED__') ||
+        (b.firma_tecnico_base64 && b.firma_tecnico_base64 !== '__DELETED__') ||
+        (b.fotos && b.fotos.length > 0) ||
+        b.cierre_papel_pdf
+      );
+      if (b.realizado === false) return !hasFieldEvidence;
       const cleanNota = (b.nota || '').replace(/(?:\r?\n|^)\[.*?\]/g, '').trim();
       const esAvanceReal = cleanNota && !cleanNota.includes('Programado por supervisor') && !cleanNota.includes('Pendiente de llenado') && cleanNota.length > 15;
-      if (esAvanceReal) return false;
-      return b.realizado === false || cleanNota.includes('Programado por supervisor');
+      if (esAvanceReal || hasFieldEvidence) return false;
+      return cleanNota.includes('Programado por supervisor') || cleanNota.includes('Pendiente de llenado') || b.realizado === '';
     });
-    const realizados = items.filter(b => !pendientes.some(p => p.id === b.id));
+
+    // Ordenar pendientes cronológicamente (fecha ascendente, luego hora de entrada)
+    pendientes.sort((a, b) => {
+      const dateA = a.fecha ? (String(a.fecha).includes('T') ? String(a.fecha).split('T')[0] : String(a.fecha)) : '9999-99-99';
+      const dateB = b.fecha ? (String(b.fecha).includes('T') ? String(b.fecha).split('T')[0] : String(b.fecha)) : '9999-99-99';
+      if (dateA !== dateB) return dateA.localeCompare(dateB);
+      return String(a.entrada || '').localeCompare(String(b.entrada || ''));
+    });
+
+    const pendientesSet = new Set(pendientes);
+    const realizados = items.filter(b => b && !pendientesSet.has(b));
 
     // 1. Renderizar Asignaciones Programadas (Pendientes)
     if (pendientes.length > 0) {
@@ -1013,12 +1097,18 @@ function verDetalle(id) {
       `;
       
       pendientes.forEach(b => {
+        const tecDisplay = resolveBitacoraTecnico(b.tecnico, 'Sin asignar');
         let horasHtml = '';
         if (b.entrada && b.salida) {
           horasHtml = `<span style="display:inline-flex; align-items:center; gap:0.3rem; background:rgba(139, 92, 246, 0.1); color:#8b5cf6; padding:0.15rem 0.5rem; border-radius:12px; font-size:0.7rem; font-weight:600;"><i data-lucide="clock" style="width:12px;height:12px;"></i> ${b.entrada} - ${b.salida}</span>`;
         }
         
-        const btnReportar = (['tecnico', 'supervisor', 'superadmin', 'admin'].includes(currentSession.viewMode) && !isClosed) ? `
+        const esMiAsignacion = !isTecnico ||
+          (typeof matchTecnico === 'function' ? matchTecnico(tecDisplay, miTecnicoNombre) : false) ||
+          (window.matchTecnico ? window.matchTecnico(tecDisplay, miTecnicoNombre) : false) ||
+          Boolean(currentSession.userId && (b.tecnicoId === currentSession.userId || b.tecnico === currentSession.userId));
+
+        const btnReportar = (['tecnico', 'supervisor', 'superadmin', 'admin'].includes(currentSession.viewMode) && !isClosed && esMiAsignacion) ? `
           <div style="margin-top:0.6rem; text-align:right;">
             <button class="btn-primary" onclick="iniciarReporteDesdeAsignacion('${o.id}', '${b.id}')" style="font-size:0.75rem; padding:0.3rem 0.6rem; display:inline-flex; align-items:center; gap:0.3rem; background:#8b5cf6; border-color:#8b5cf6; box-shadow: 0 2px 4px rgba(139, 92, 246, 0.3);">
               <i data-lucide="file-signature" style="width:12px; height:12px;"></i> Reportar Trabajo Realizado
@@ -1051,10 +1141,10 @@ function verDetalle(id) {
             <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem; flex-wrap:wrap; gap:0.5rem;">
               <div style="display:flex; align-items:center; gap:0.5rem;">
                 <div style="width:24px; height:24px; border-radius:50%; background:#8b5cf6; color:white; display:flex; align-items:center; justify-content:center; font-size:0.7rem; font-weight:bold;">
-                  ${(b.tecnico || 'T').charAt(0).toUpperCase()}
+                  ${(tecDisplay || 'T').charAt(0).toUpperCase()}
                 </div>
                 <div>
-                  <span style="font-size:0.85rem; font-weight:600; color:var(--text-primary);">${b.tecnico || 'Sin asignar'}</span>
+                  <span style="font-size:0.85rem; font-weight:600; color:var(--text-primary);">${tecDisplay}</span>
                   <div style="font-size:0.72rem; color:var(--text-muted);">${fechaFormateada}${b.asignadoPorName ? ` &bull; Asignado por: ${b.asignadoPorName}` : ''}</div>
                 </div>
               </div>
@@ -1166,8 +1256,9 @@ function verDetalle(id) {
 
           const currentUser = (typeof usuarios !== 'undefined' && Array.isArray(usuarios)) ? usuarios.find(u => u && u.id === currentSession.userId) : null;
           const miTecnicoNombre = currentUser ? currentUser.nombre : (currentSession.nombre || '');
-          const esAutor = (typeof matchTecnico === 'function' ? matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
-                          (window.matchTecnico ? window.matchTecnico(b.tecnico, miTecnicoNombre) : false) ||
+          const tecRealDisplay = resolveBitacoraTecnico(b.tecnico, 'Desconocido');
+          const esAutor = (typeof matchTecnico === 'function' ? matchTecnico(tecRealDisplay, miTecnicoNombre) : false) ||
+                          (window.matchTecnico ? window.matchTecnico(tecRealDisplay, miTecnicoNombre) : false) ||
                           (currentSession.userId && (b.tecnicoId === currentSession.userId || b.tecnico === currentSession.userId));
           const puedeEditar = (['superadmin', 'admin', 'supervisor'].includes(currentSession.viewMode) || (currentSession.viewMode === 'tecnico' && esAutor)) && (!isClosed || isTrasladoRegreso);
 
@@ -1176,9 +1267,9 @@ function verDetalle(id) {
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem; flex-wrap:wrap; gap:0.5rem;">
                 <div style="display:flex; align-items:center; gap:0.5rem;">
                   <div style="width:24px; height:24px; border-radius:50%; background:${borderColor}; color:white; display:flex; align-items:center; justify-content:center; font-size:0.7rem; font-weight:bold;">
-                    ${(b.tecnico || 'U').charAt(0).toUpperCase()}
+                    ${(tecRealDisplay || 'U').charAt(0).toUpperCase()}
                   </div>
-                  <span style="font-size:0.85rem; font-weight:600; color:var(--text-primary);">${b.tecnico || 'Desconocido'}</span>
+                  <span style="font-size:0.85rem; font-weight:600; color:var(--text-primary);">${tecRealDisplay}</span>
                   ${(puedeEditar) ? `<button class="action-btn" onclick="editarBitacora('${o.id}', '${b.id}')" title="Editar Bitácora" style="padding:0.15rem; margin-left:0.5rem;"><i data-lucide="pencil" style="width:12px;height:12px;"></i></button>` : ''}
                 </div>
                 <div style="display:flex; align-items:center; gap:0.4rem;">
@@ -1278,10 +1369,12 @@ function verDetalle(id) {
           estadoStr += ` (${b.desviacion})`;
         }
 
+        const tecPrintDisplay = resolveBitacoraTecnico(b.tecnico, '—');
+
         tableHtml += `
           <tr style="border-bottom:1px solid #e5e7eb;">
             <td style="padding:0.35rem 0.5rem; border:1px solid #d1d5db; white-space:nowrap;">${fFormateada}</td>
-            <td style="padding:0.35rem 0.5rem; border:1px solid #d1d5db; font-weight:500;">${b.tecnico || '—'}</td>
+            <td style="padding:0.35rem 0.5rem; border:1px solid #d1d5db; font-weight:500;">${tecPrintDisplay}</td>
             <td style="padding:0.35rem 0.5rem; border:1px solid #d1d5db; white-space:nowrap;">${hrsStr}</td>
             <td style="padding:0.35rem 0.5rem; border:1px solid #d1d5db; font-size:0.65rem; font-weight:600;">${estadoStr}</td>
             <td style="padding:0.35rem 0.5rem; border:1px solid #d1d5db; white-space:pre-wrap; line-height:1.3;">${b.nota || '—'}</td>
@@ -1751,7 +1844,7 @@ function verDetalle(id) {
                     <canvas id="firma-tecnico-canvas" style="width:100%; height:150px; background:white; border:2px dashed var(--border); border-radius:8px; cursor:crosshair; touch-action:none;"></canvas>
                     <div style="display:flex; gap:0.5rem; margin-top:0.5rem; justify-content:space-between;">
                       <button class="btn-secondary" onclick="borrarCanvasFirma('tecnico')" style="flex:1;">Borrar</button>
-                      <button class="btn-primary" onclick="guardarFirmaCanvas('${o.id}', 'tecnico')" style="flex:2;">Guardar Firma Técnico</button>
+                      <button id="btn-guardar-firma-tecnico" class="btn-primary" onclick="guardarFirmaCanvas('${o.id}', 'tecnico')" style="flex:2;">Guardar Firma Técnico</button>
                     </div>
                   </div>
                 `;
@@ -1767,6 +1860,7 @@ function verDetalle(id) {
                  <img src="${o.firma_cliente_base64}" alt="Firma del cliente" style="max-width:100%; max-height:150px; display:block; margin:0 auto;"/>
                  <p style="text-align:center; color:var(--text-primary); font-weight:600; font-size:0.85rem; margin-top:0.5rem; margin-bottom:0;">${o.firma_cliente_nombre || o.cliente || 'Cliente'}</p>
                  ${o.firma_cliente_fecha ? `<p style="text-align:center; color:var(--text-muted); font-size:0.75rem; margin-top:0.25rem; margin-bottom:0;">${new Date(o.firma_cliente_fecha).toLocaleString('es-MX', {dateStyle: 'short', timeStyle: 'short'})}</p>` : ''}
+                 ${String(o.firma_cliente_base64).startsWith('data:') && o._synced === false ? `<p style="text-align:center; color:#d97706; font-size:0.72rem; font-weight:600; margin-top:0.35rem; margin-bottom:0;">⏳ Pendiente de sincronizar a la nube</p>` : ''}
                </div>
                ${currentSession.viewMode === 'admin' || currentSession.viewMode === 'superadmin' ? `<button class="btn-secondary" onclick="console.log('Borrando cliente...'); limpiarFirma('${o.id}', 'cliente')" style="font-size:0.8rem; margin-top:1rem;"><i data-lucide="eraser" style="width:14px;height:14px;"></i> Volver a firmar</button>` : `<button class="btn-secondary" onclick="limpiarFirma('${o.id}', 'cliente')" style="font-size:0.8rem; margin-top:1rem;"><i data-lucide="eraser" style="width:14px;height:14px;"></i> Volver a firmar</button>`}` 
             : ((!o.firma_tecnico_base64 || o.firma_tecnico_base64 === '__DELETED__') 
@@ -1780,7 +1874,7 @@ function verDetalle(id) {
                  <canvas id="firma-cliente-canvas" style="width:100%; height:150px; background:white; border:2px dashed var(--border); border-radius:8px; cursor:crosshair; touch-action:none;"></canvas>
                  <div style="display:flex; gap:0.5rem; margin-top:0.5rem; justify-content:space-between;">
                    <button class="btn-secondary" onclick="borrarCanvasFirma('cliente')" style="flex:1;">Borrar</button>
-                   <button class="btn-primary" onclick="guardarFirmaCanvas('${o.id}', 'cliente')" style="flex:2;">Guardar Firma Cliente</button>
+                   <button id="btn-guardar-firma-cliente" class="btn-primary" onclick="guardarFirmaCanvas('${o.id}', 'cliente')" style="flex:2;">Guardar Firma Cliente</button>
                  </div>
                </div>`)
           }
@@ -2221,19 +2315,35 @@ async function confirmarCierrePapel(e) {
       else ordenes.push(targetList[idx]);
     }
 
+    targetList[idx]._synced = false;
     try {
       safeSetJSON('sapi_ordenes', targetList);
     } catch (err) {
       console.warn('Error al guardar en almacenamiento local:', err);
     }
-    
-    if (window.pushToSupabase) {
-      window.pushToSupabase('ordenes', targetList[idx]).catch(err => {
-        console.error('Error al sincronizar con la nube:', err);
-      });
+
+    const pdfSavedLocally = typeof publicUrl === 'string' && publicUrl.startsWith('data:');
+    if (pdfSavedLocally && typeof window.addToSyncQueue === 'function') {
+      window.addToSyncQueue('ordenes', 'upsert', targetList[idx]);
     }
     
-    mostrarNotificacion('Orden cerrada correctamente.', 'success');
+    let pushRes = null;
+    let pushFailed = false;
+    if (window.pushToSupabase) {
+      try {
+        pushRes = await window.pushToSupabase('ordenes', targetList[idx]);
+      } catch (err) {
+        pushFailed = true;
+        console.error('Error al sincronizar cierre en papel con la nube:', err);
+        if (typeof window.addToSyncQueue === 'function') window.addToSyncQueue('ordenes', 'upsert', targetList[idx]);
+      }
+    }
+
+    const isPendingCloud = pdfSavedLocally || pushFailed || Boolean(pushRes && (pushRes.offlineQueued || pushRes.partialSync)) || (typeof targetList[idx].cierre_papel_pdf === 'string' && targetList[idx].cierre_papel_pdf.startsWith('data:'));
+    mostrarNotificacion(
+      isPendingCloud ? 'Cierre guardado localmente. Pendiente de subir PDF/datos a la nube al recuperar conexión.' : 'Orden cerrada correctamente.',
+      isPendingCloud ? 'warning' : 'success'
+    );
     
     cerrarCierrePapel();
 
@@ -2328,18 +2438,29 @@ async function confirmarCierreOrdenAdmin(ordenId) {
     console.error('[confirmarCierreOrdenAdmin] Error guardando local:', err);
   }
 
+  let pushRes = null;
+  let pushFailed = false;
   if (window.pushToSupabase) {
-    window.pushToSupabase('ordenes', ordenes[idx]).catch(err => {
+    try {
+      pushRes = await window.pushToSupabase('ordenes', ordenes[idx]);
+    } catch (err) {
+      pushFailed = true;
       console.error('[confirmarCierreOrdenAdmin] Error supabase:', err);
-    });
+      if (typeof window.addToSyncQueue === 'function') window.addToSyncQueue('ordenes', 'upsert', ordenes[idx]);
+    }
   }
 
   if (window.trackTelemetryEvent) {
     window.trackTelemetryEvent('Cierre Formal de Orden (Admin)', { id: o.id, folio: o.folio, usuario: usuarioNombre });
   }
 
-  if (typeof mostrarNotificacion === 'function') mostrarNotificacion(`Orden ${folioText} cerrada formalmente con éxito.`, 'success');
-  else if (window.mostrarNotificacion) window.mostrarNotificacion(`Orden ${folioText} cerrada formalmente con éxito.`, 'success');
+  const isPendingCloud = pushFailed || Boolean(pushRes && (pushRes.offlineQueued || pushRes.partialSync));
+  const msgCierre = isPendingCloud
+    ? `Orden ${folioText} cerrada localmente. Pendiente de sincronizar a la nube.`
+    : `Orden ${folioText} cerrada formalmente con éxito.`;
+  const tipoCierre = isPendingCloud ? 'warning' : 'success';
+  if (typeof mostrarNotificacion === 'function') mostrarNotificacion(msgCierre, tipoCierre);
+  else if (window.mostrarNotificacion) window.mostrarNotificacion(msgCierre, tipoCierre);
 
   verDetalle(o.id);
 
@@ -2412,18 +2533,29 @@ async function confirmarReaperturaOrdenAdmin(ordenId) {
     console.error('[confirmarReaperturaOrdenAdmin] Error guardando local:', err);
   }
 
+  let pushRes = null;
+  let pushFailed = false;
   if (window.pushToSupabase) {
-    window.pushToSupabase('ordenes', ordenes[idx]).catch(err => {
+    try {
+      pushRes = await window.pushToSupabase('ordenes', ordenes[idx], { allowStateDowngrade: true });
+    } catch (err) {
+      pushFailed = true;
       console.error('[confirmarReaperturaOrdenAdmin] Error supabase:', err);
-    });
+      if (typeof window.addToSyncQueue === 'function') window.addToSyncQueue('ordenes', 'upsert', ordenes[idx]);
+    }
   }
 
   if (window.trackTelemetryEvent) {
     window.trackTelemetryEvent('Reapertura de Orden (Admin)', { id: o.id, folio: o.folio });
   }
 
-  if (typeof mostrarNotificacion === 'function') mostrarNotificacion(`Orden ${folioText} reabierta al estado Completado.`, 'info');
-  else if (window.mostrarNotificacion) window.mostrarNotificacion(`Orden ${folioText} reabierta al estado Completado.`, 'info');
+  const isPendingCloud = pushFailed || Boolean(pushRes && (pushRes.offlineQueued || pushRes.partialSync));
+  const msgReap = isPendingCloud
+    ? `Orden ${folioText} reabierta localmente. Pendiente de sincronizar a la nube.`
+    : `Orden ${folioText} reabierta al estado Completado.`;
+  const tipoReap = isPendingCloud ? 'warning' : 'info';
+  if (typeof mostrarNotificacion === 'function') mostrarNotificacion(msgReap, tipoReap);
+  else if (window.mostrarNotificacion) window.mostrarNotificacion(msgReap, tipoReap);
 
   verDetalle(o.id);
 
@@ -2522,7 +2654,7 @@ function borrarCanvasFirma(tipo) {
   }
 }
 
-function guardarFirmaCanvas(ordenId, tipo) {
+async function guardarFirmaCanvas(ordenId, tipo) {
   if (typeof document === 'undefined') return;
   const c = canvasesFirma[tipo].canvas;
   const ctx = canvasesFirma[tipo].ctx;
@@ -2567,6 +2699,13 @@ function guardarFirmaCanvas(ordenId, tipo) {
       return;
     }
 
+    const saveBtn = document.getElementById(`btn-guardar-firma-${tipo}`);
+    const origBtnText = saveBtn ? saveBtn.textContent : '';
+    if (saveBtn) {
+      saveBtn.disabled = true;
+      saveBtn.textContent = 'Subiendo firma...';
+    }
+
     if (tipo === 'tecnico') {
       const currentUser = usuarios.find(u => u.id === currentSession.userId);
       ordenes[idx].firma_tecnico_base64 = base64Firma;
@@ -2593,20 +2732,62 @@ function guardarFirmaCanvas(ordenId, tipo) {
       console.error(err);
       mostrarNotificacion('Error de almacenamiento local. La firma puede no guardarse si no hay espacio.', 'error');
     }
-    
-    if (window.pushToSupabase) {
-      window.pushToSupabase('ordenes', ordenes[idx]).catch(err => {
-         console.error('Error supabase:', err);
-         mostrarNotificacion('Error guardando en la nube', 'error');
-      });
+
+    // Respaldo inmediato en cola offline ANTES de iniciar la red (protección si se cierra Safari o se acaba la batería)
+    if (typeof window !== 'undefined' && typeof window.addToSyncQueue === 'function') {
+      try { window.addToSyncQueue('ordenes', 'upsert', ordenes[idx]); } catch (eQ) {}
+    }
+
+    let firmaCloudOk = false;
+    try {
+      // Ruta prioritaria rápida: subir primero Storage + orden_firmas + estado sin esperar queries pesados de bitácora
+      if (typeof window !== 'undefined' && typeof window.syncOrdenFirmaDirecta === 'function') {
+        const resDirect = await window.syncOrdenFirmaDirecta(ordenes[idx]);
+        if (resDirect && resDirect.ok) {
+          firmaCloudOk = true;
+        }
+      }
+
+      if (typeof window !== 'undefined' && typeof window.pushToSupabase === 'function') {
+        const pushRes = await window.pushToSupabase('ordenes', ordenes[idx]);
+        if (!firmaCloudOk && pushRes && !pushRes.offlineQueued) {
+          const curVal = tipo === 'tecnico' ? ordenes[idx].firma_tecnico_base64 : ordenes[idx].firma_cliente_base64;
+          if (curVal && !String(curVal).startsWith('data:')) {
+            firmaCloudOk = true;
+          }
+        }
+      }
+    } catch (err) {
+      console.error('Error guardando firma en Supabase:', err);
+      firmaCloudOk = false;
+    }
+
+    if (firmaCloudOk) {
+      ordenes[idx]._synced = true;
+      if (typeof window !== 'undefined' && typeof window.removeFromSyncQueue === 'function') {
+        try { window.removeFromSyncQueue('ordenes', ordenes[idx].id); } catch (eRm) {}
+      }
+      try { safeSetJSON('sapi_ordenes', ordenes); } catch (eS) {}
+      mostrarNotificacion(`Firma del ${tipo} guardada y sincronizada en la nube.`, 'success');
+    } else {
+      ordenes[idx]._synced = false;
+      if (typeof window !== 'undefined' && typeof window.addToSyncQueue === 'function') {
+        try { window.addToSyncQueue('ordenes', 'upsert', ordenes[idx]); } catch (eQ2) {}
+      }
+      try { safeSetJSON('sapi_ordenes', ordenes); } catch (eS) {}
+      mostrarNotificacion(`Firma del ${tipo} guardada solo en este dispositivo (sin conexión). Se subirá automáticamente al recuperar señal.`, 'warning');
+    }
+
+    if (saveBtn) {
+      saveBtn.disabled = false;
+      saveBtn.textContent = origBtnText || (tipo === 'tecnico' ? 'Guardar Firma Técnico' : 'Guardar Firma Cliente');
     }
 
     if (window.trackTelemetryEvent) {
       const act = tipo === 'tecnico' ? 'Firma de Técnico (Orden Completada)' : 'Firma de Cliente (Orden Firmada)';
-      window.trackTelemetryEvent(act, { id: ordenId, folio: ordenes[idx].folio, cliente: ordenes[idx].cliente });
+      window.trackTelemetryEvent(act, { id: ordenId, folio: ordenes[idx].folio, cliente: ordenes[idx].cliente, synced: firmaCloudOk });
     }
     
-    mostrarNotificacion(`Firma del ${tipo} guardada`, 'success');
     verDetalle(ordenId); 
     renderTabla();
     renderTabla('servicios');
@@ -2633,9 +2814,15 @@ async function limpiarFirma(ordenId, tipo) {
       else ordenes[idx].firma_cliente_base64 = '__DELETED__';
       
       ordenes[idx].estado = calcularEstadoOrden(ordenes[idx]);
+      ordenes[idx]._synced = false;
       
       safeSetJSON('sapi_ordenes', ordenes);
-      if (window.pushToSupabase) window.pushToSupabase('ordenes', ordenes[idx]);
+      if (window.syncOrdenFirmaDirecta) {
+        try { await window.syncOrdenFirmaDirecta(ordenes[idx]); } catch (eD) {}
+      }
+      if (window.pushToSupabase) {
+        try { await window.pushToSupabase('ordenes', ordenes[idx], { allowStateDowngrade: true }); } catch (eP) {}
+      }
       verDetalle(ordenId); 
     }
   } catch (err) {

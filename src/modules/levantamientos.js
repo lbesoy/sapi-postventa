@@ -991,9 +991,10 @@ async function completarLevantamiento(id) {
     }
   }
   
+  lev._synced = false;
   if (typeof safeSetJSON === 'function') safeSetJSON('sapi_levantamientos', levantamientos);
-  if (window.supabaseClient && window.pushToSupabase) {
-    window.pushToSupabase('levantamientos', lev);
+  if (window.pushToSupabase) {
+    await window.pushToSupabase('levantamientos', lev);
   }
   
   window._levantamientoDeOrigen = lev;
@@ -1102,7 +1103,7 @@ async function enviarARevisionLevantamiento(id) {
   }
   
   if (typeof safeSetJSON === 'function') safeSetJSON('sapi_levantamientos', levantamientos);
-  if (window.supabaseClient && window.pushToSupabase) {
+  if (window.pushToSupabase) {
     await window.pushToSupabase('levantamientos', lev);
   }
   
@@ -1110,7 +1111,13 @@ async function enviarARevisionLevantamiento(id) {
   renderLevantamientos();
   
   if (typeof mostrarNotificacion === 'function') {
-    mostrarNotificacion('Levantamiento finalizado y enviado a revisión.', 'success');
+    const isOfflineLev = (typeof navigator !== 'undefined' && !navigator.onLine) || !window.supabaseClient;
+    mostrarNotificacion(
+      isOfflineLev
+        ? 'Levantamiento guardado localmente (sin conexión). Se subirá al recuperar red.'
+        : 'Levantamiento finalizado y enviado a revisión.',
+      isOfflineLev ? 'warning' : 'success'
+    );
   }
 };
 

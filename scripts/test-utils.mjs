@@ -5344,6 +5344,507 @@ console.log('🧪 Verificando Separación de Técnicos Combinados por Comas...')
   console.log('  ✅ Folios de Envío Serializados (ENV-YYXXX / ENV-PRUEBA-YYXXX), Migración Retroactiva, Sandbox Isolation, Mapeo Supabase y Paridad UI: OK');
 }
 
+// =========================================================================
+// Test 86: Visualización, Edición y Sincronización de Asignaciones en Órdenes
+// =========================================================================
+console.log('🧪 Verificando Visualización, Edición, Zona Horaria y Sync de Asignaciones en OS...');
+{
+  const { JSDOM } = await import('jsdom');
+  const { verDetalle } = await import('../src/modules/ordenes_detalle.js');
+  const { mostrarDetalleEventoAdministrativo, guardarActividadCalendario } = await import('../src/modules/calendario.js');
+
+  const domAsig = new JSDOM(`<!DOCTYPE html><html><body>
+    <div id="modal-detalle-overlay" class="modal-overlay open">
+      <h2 id="detalle-title"></h2>
+      <span id="detalle-header-status-badge"></span>
+      <div id="detalle-body"></div>
+    </div>
+    <div id="modal-registrar-actividad-overlay" class="modal-overlay">
+      <div id="modal-registrar-actividad">
+        <h3 id="mra-titulo-modal"></h3>
+        <input id="mra-id" value="" />
+        <input id="mra-titulo" value="" />
+        <select id="mra-tipo"><option value="Servicio">Servicio</option><option value="Junta">Junta</option></select>
+        <select id="mra-tecnico"></select>
+        <select id="mra-orden"></select>
+        <input id="mra-inicio" value="" />
+        <input id="mra-fin" value="" />
+        <input type="checkbox" id="mra-todo-el-dia" />
+        <textarea id="mra-descripcion"></textarea>
+        <input id="mra-fecha-inicio-traslado" value="" />
+        <input id="mra-hora-inicio" value="" />
+        <input id="mra-horas-traslado" value="" />
+        <input id="mra-fecha-fin-regreso-date" value="" />
+        <input id="mra-hora-fin-regreso" value="" />
+        <input id="mra-horas-regreso" value="" />
+        <div id="mra-traslado-section" style="display:none;"></div>
+        <button id="mra-btn-toggle-traslado"></button>
+        <button id="mra-btn-eliminar"></button>
+      </div>
+    </div>
+  </body></html>`, { url: 'http://localhost/' });
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLS = globalThis.localStorage;
+  const prevOrdenes = globalThis.ordenes;
+  const prevUsuarios = globalThis.usuarios;
+  const prevTickets = globalThis.tickets;
+  const prevSession = globalThis.currentSession;
+  const prevLucide = globalThis.lucide;
+  const prevBadge = globalThis.badgeEstado;
+  const prevGetFiltered = globalThis.getFilteredOrders;
+  const prevIsTestMode = globalThis.isTestModeActive;
+  const prevIsTestUser = globalThis.isTestUser;
+  const prevPush = globalThis.pushToSupabase;
+  const prevSafeSet = globalThis.safeSetJSON;
+  const prevObtenerNombre = globalThis.obtenerNombreUsuarioActual;
+  const prevVerDetalleGlobal = globalThis.verDetalle;
+  const prevMatchTec = globalThis.matchTecnico;
+
+  const tecUuid = '0fa8950b-480b-40f1-a01c-320a57bb94fa';
+  const tec2Uuid = '30ca850f-5c3a-4886-bfb0-d49da8ffa284';
+  const supUuid = '393953c1-1a0c-432e-8e79-ee3b57df9572';
+  const usersMock = [
+    { id: tecUuid, nombre: 'Sergio Soria Cervantes', rol: 'tecnico', activo: true },
+    { id: tec2Uuid, nombre: 'Ignacio Silvestre alba', rol: 'tecnico', activo: true },
+    { id: supUuid, nombre: 'Juan carlos Ramírez', rol: 'supervisor', activo: true }
+  ];
+
+  const ordMock = {
+    id: 'OS-26999',
+    folio: 'OS-26999',
+    cliente: 'CLIENTE ASIGNACION',
+    estado: 'Pendiente',
+    tipo: 'Servicio',
+    fecha: '2026-12-03',
+    tecnico: 'Sergio Soria Cervantes',
+    tecnicosAsignados: ['Sergio Soria Cervantes'],
+    bitacora: [
+      {
+        id: 'asig-dia-5',
+        fecha: '2026-12-05',
+        tecnico: tecUuid, // UUID crudo para verificar resolución
+        entrada: '10:00',
+        salida: '15:00',
+        realizado: false,
+        nota: 'Llevar kit de calibración de bomba hidráulica y refacciones extra' // > 15 chars personalizada!
+      },
+      {
+        id: 'asig-dia-3',
+        fecha: '2026-12-03',
+        tecnico: 'Sergio Soria Cervantes',
+        entrada: '09:00',
+        salida: '18:00',
+        realizado: false,
+        nota: 'Programado por supervisor. Pendiente de llenado por el técnico.'
+      },
+      {
+        id: 'asig-dia-4-only-bit',
+        fecha: '2026-12-04',
+        tecnico: 'Ignacio Silvestre alba',
+        entrada: '08:00',
+        salida: '14:00',
+        realizado: false,
+        nota: 'Programado por supervisor. Pendiente de llenado por el técnico.'
+      }
+    ]
+  };
+
+  // Evento histórico con desfase UTC (+00:00 con hora local 09:00) correspondiente a asig-dia-3 (sin compartir ID para probar deduplicación por fecha/técnico/UTC)
+  const calEventsMock = [
+    {
+      id: 'cal-legacy-utc-dup',
+      ordenId: 'OS-26999',
+      titulo: 'Servicio: CLIENTE ASIGNACION',
+      tipo: 'Servicio',
+      tecnicoId: tecUuid,
+      tecnicoNombre: 'Sergio Soria Cervantes',
+      fechaInicio: '2026-12-03T09:00:00+00:00',
+      start: '2026-12-03T09:00:00+00:00',
+      fechaFin: '2026-12-03T18:00:00+00:00',
+      end: '2026-12-03T18:00:00+00:00',
+      descripcion: 'Programado por supervisor. Pendiente de llenado por el técnico.'
+    },
+    {
+      id: 'asig-dia-3',
+      ordenId: 'OS-26999',
+      titulo: 'Servicio: CLIENTE ASIGNACION',
+      tipo: 'Servicio',
+      tecnicoId: tecUuid,
+      tecnicoNombre: 'Sergio Soria Cervantes',
+      fechaInicio: '2026-12-03T09:00:00+00:00',
+      start: '2026-12-03T09:00:00+00:00',
+      fechaFin: '2026-12-03T18:00:00+00:00',
+      end: '2026-12-03T18:00:00+00:00',
+      descripcion: 'Programado por supervisor. Pendiente de llenado por el técnico.'
+    }
+  ];
+
+  const pushedLog = [];
+  let verDetalleRefreshCount = 0;
+
+  try {
+    globalThis.document = domAsig.window.document;
+    globalThis.window = domAsig.window;
+    globalThis.localStorage = domAsig.window.localStorage;
+    domAsig.window.localStorage.setItem('sapi_calendario_eventos', JSON.stringify(calEventsMock));
+    globalThis.ordenes = [ordMock];
+    domAsig.window.ordenes = globalThis.ordenes;
+    globalThis.usuarios = usersMock;
+    domAsig.window.usuarios = usersMock;
+    globalThis.tickets = [];
+    domAsig.window.tickets = [];
+    globalThis.currentSession = { viewMode: 'supervisor', userId: supUuid, nombre: 'Juan carlos Ramírez' };
+    globalThis.lucide = { createIcons: () => {} };
+    domAsig.window.lucide = globalThis.lucide;
+    globalThis.badgeEstado = () => 'badge-pendiente';
+    globalThis.getFilteredOrders = () => globalThis.ordenes;
+    globalThis.isTestModeActive = () => false;
+    globalThis.isTestUser = () => false;
+    globalThis.safeSetJSON = (k, v) => domAsig.window.localStorage.setItem(k, JSON.stringify(v));
+    globalThis.obtenerNombreUsuarioActual = () => 'Juan carlos Ramírez';
+    globalThis.matchTecnico = (a, b) => String(a || '').toLowerCase().trim() === String(b || '').toLowerCase().trim();
+    domAsig.window.matchTecnico = globalThis.matchTecnico;
+    globalThis.pushToSupabase = (tbl, data) => { pushedLog.push({ tbl, data }); };
+    domAsig.window.pushToSupabase = globalThis.pushToSupabase;
+    globalThis.verDetalle = (id) => { verDetalleRefreshCount++; return verDetalle(id); };
+    domAsig.window.verDetalle = globalThis.verDetalle;
+
+    // 1. Renderizar detalle de orden como supervisor
+    verDetalle('OS-26999');
+    const htmlSup = domAsig.window.document.getElementById('detalle-body').innerHTML;
+
+    // 1a. Nota personalizada > 15 chars con realizado=false NO debe pasar a Historial de Trabajo (Realizado)
+    assert.ok(htmlSup.includes('Llevar kit de calibración de bomba hidráulica'), 'La asignación con nota personalizada debe renderizarse');
+    assert.ok(htmlSup.includes('Aún no hay reportes de trabajo diarios realizados.'), 'Ninguna asignación con realizado=false debe clasificarse como Realizado');
+
+    // 1b. UUID en b.tecnico debe resolverse a nombre legible (nunca UUID crudo)
+    assert.ok(!htmlSup.includes(tecUuid), 'No debe aparecer el UUID crudo del técnico en la bitácora');
+
+    // 1c. Deduplicación con evento legacy UTC (+00:00): exactamente 3 tarjetas pendientes en pantalla y 3 filas en impresión, sin duplicar día 3
+    const noPrintHtml = domAsig.window.document.querySelector('#detalle-body .no-print')?.innerHTML || '';
+    const printTableHtml = domAsig.window.document.querySelector('#detalle-body .bitacora-print-table')?.innerHTML || '';
+    const progBadges = (noPrintHtml.match(/>PROGRAMADO</g) || []).length;
+    const progPrintRows = (printTableHtml.match(/>PROGRAMADO</g) || []).length;
+    assert.strictEqual(progBadges, 3, `Deben mostrarse exactamente 3 asignaciones pendientes en pantalla sin duplicados UTC (obtenido: ${progBadges})`);
+    assert.strictEqual(progPrintRows, 3, `Deben mostrarse exactamente 3 filas PROGRAMADO en vista de impresión sin duplicados UTC (obtenido: ${progPrintRows})`);
+
+    // 1d. Orden cronológico ascendente: día 3 -> día 4 -> día 5
+    const idx3 = htmlSup.indexOf('09:00 - 18:00');
+    const idx4 = htmlSup.indexOf('08:00 - 14:00');
+    const idx5 = htmlSup.indexOf('10:00 - 15:00');
+    assert.ok(idx3 > -1 && idx4 > idx3 && idx5 > idx4, 'Las asignaciones pendientes deben aparecer ordenadas cronológicamente (dic 3 -> dic 4 -> dic 5)');
+
+    // 2. Renderizar detalle como técnico: ve asignaciones de compañeros pero solo botón Reportar en las suyas
+    globalThis.currentSession = { viewMode: 'tecnico', userId: tecUuid, nombre: 'Sergio Soria Cervantes' };
+    verDetalle('OS-26999');
+    const htmlTec = domAsig.window.document.getElementById('detalle-body').innerHTML;
+    assert.ok(htmlTec.includes('Ignacio Silvestre alba'), 'El técnico debe seguir viendo asignaciones de compañeros de equipo en la orden');
+    assert.ok(htmlTec.includes("iniciarReporteDesdeAsignacion('OS-26999', 'asig-dia-3')"), 'El técnico debe ver botón Reportar en su propia asignación');
+    assert.ok(!htmlTec.includes("iniciarReporteDesdeAsignacion('OS-26999', 'asig-dia-4-only-bit')"), 'El técnico NO debe ver botón Reportar en la asignación de otro compañero');
+
+    // 3. Abrir modal de edición en asignación con evento legacy UTC (+00:00): debe mostrar 09:00-18:00 (NO 03:00-12:00)
+    globalThis.currentSession = { viewMode: 'supervisor', userId: supUuid, nombre: 'Juan carlos Ramírez' };
+    mostrarDetalleEventoAdministrativo('asig-dia-3');
+    assert.strictEqual(domAsig.window.document.getElementById('mra-inicio').value, '2026-12-03T09:00', 'Editar asignación legacy UTC debe conservar hora local 09:00 y no recorrer -6h');
+    assert.strictEqual(domAsig.window.document.getElementById('mra-fin').value, '2026-12-03T18:00', 'Editar asignación legacy UTC debe conservar hora fin local 18:00');
+
+    // 4. Abrir modal de edición para asignación que SOLO existe en o.bitacora (fallback sin fallo silencioso)
+    domAsig.window.document.getElementById('modal-registrar-actividad-overlay').classList.remove('open');
+    mostrarDetalleEventoAdministrativo('asig-dia-4-only-bit');
+    assert.ok(domAsig.window.document.getElementById('modal-registrar-actividad-overlay').classList.contains('open'), 'Editar asignación presente solo en o.bitacora debe abrir el modal sin fallar en silencio');
+    assert.strictEqual(domAsig.window.document.getElementById('mra-inicio').value, '2026-12-04T08:00', 'El fallback desde o.bitacora debe precargar fecha y hora entrada exactas');
+
+    // 5. Guardar actividad editada con nota personalizada > 15 chars -> ISO UTC válido, realizado === false estricto y refresco de verDetalle
+    domAsig.window.document.getElementById('mra-descripcion').value = 'Instrucciones especiales de supervisor para pruebas en sitio';
+    verDetalleRefreshCount = 0;
+    await guardarActividadCalendario();
+    const updatedBit = ordMock.bitacora.find(b => b.id === 'asig-dia-4-only-bit');
+    assert.strictEqual(updatedBit.realizado, false, 'guardarActividadCalendario debe mantener realizado === false (booleano estricto, nunca "" ni true)');
+    const calPush = pushedLog.find(p => p.tbl === 'calendario_eventos' && p.data.id === 'asig-dia-4-only-bit');
+    assert.ok(calPush && /Z$/i.test(calPush.data.fechaInicio), 'guardarActividadCalendario debe enviar fechaInicio como ISO UTC completo (Z) para evitar desfase en Postgres timestamptz');
+    assert.ok(verDetalleRefreshCount >= 1, 'guardarActividadCalendario debe refrescar el modal de detalle de orden abierto');
+
+    // 6. Verificación de paridad y correcciones en supabaseSync.js, asignacion_tecnicos.js, calendario.js y ordenes_detalle.js
+    const rootDir = process.cwd();
+    const supaSyncSrc = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+    assert.ok(supaSyncSrc.includes("table: 'orden_bitacora'"), 'supabaseSync.js debe suscribirse a orden_bitacora en Realtime');
+    assert.ok(supaSyncSrc.includes("tableName === 'orden_bitacora'"), 'supabaseSync.js debe manejar eventos Realtime de orden_bitacora');
+    assert.ok(supaSyncSrc.includes('mergeSubEntities(orden, oldById.get(orden.id))'), 'Realtime ordenes fallback debe preservar bitacora y sub-entidades');
+    assert.ok(supaSyncSrc.includes('[Realizado: ${!!b.realizado}]'), 'orden_bitacora push debe serializar [Realizado: ] siempre como booleano');
+    assert.ok(supaSyncSrc.includes('bitacoraLoadedFromDb'), 'Sync completo no debe resucitar asignaciones eliminadas cuando orden_bitacora cargó correctamente');
+    assert.ok(supaSyncSrc.includes("match.rol === 'tecnico'"), 'getValidDbTecnico debe priorizar rol tecnico sobre supervisor cuando hay múltiples nombres');
+
+    const asigRoot = fs.readFileSync(path.join(rootDir, 'asignacion_tecnicos.js'), 'utf8');
+    const asigMod = fs.readFileSync(path.join(rootDir, 'src/modules/asignacion_tecnicos.js'), 'utf8');
+    assert.ok(asigRoot.includes('dIni.toISOString()') && asigMod.includes('dIni.toISOString()'), 'asignacion_tecnicos.js (raíz y src/modules) deben convertir horarios a ISO UTC');
+
+    const calRoot = fs.readFileSync(path.join(rootDir, 'calendario.js'), 'utf8');
+    const calMod = fs.readFileSync(path.join(rootDir, 'src/modules/calendario.js'), 'utf8');
+    assert.ok(calRoot.includes('dIniIso.toISOString()') && calMod.includes('dIniIso.toISOString()'), 'calendario.js (raíz y src/modules) deben convertir horarios a ISO UTC');
+
+    const detRoot = fs.readFileSync(path.join(rootDir, 'ordenes_detalle.js'), 'utf8');
+    const detMod = fs.readFileSync(path.join(rootDir, 'src/modules/ordenes_detalle.js'), 'utf8');
+    assert.ok(detRoot.includes('resolveBitacoraTecnico') && detMod.includes('resolveBitacoraTecnico'), 'ordenes_detalle.js (raíz y src/modules) deben resolver UUIDs en bitácora');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevLS;
+    globalThis.ordenes = prevOrdenes;
+    globalThis.usuarios = prevUsuarios;
+    globalThis.tickets = prevTickets;
+    globalThis.currentSession = prevSession;
+    globalThis.lucide = prevLucide;
+    globalThis.badgeEstado = prevBadge;
+    globalThis.getFilteredOrders = prevGetFiltered;
+    globalThis.isTestModeActive = prevIsTestMode;
+    globalThis.isTestUser = prevIsTestUser;
+    globalThis.pushToSupabase = prevPush;
+    globalThis.safeSetJSON = prevSafeSet;
+    globalThis.obtenerNombreUsuarioActual = prevObtenerNombre;
+    globalThis.verDetalle = prevVerDetalleGlobal;
+    globalThis.matchTecnico = prevMatchTec;
+  }
+
+  console.log('  ✅ Visualización, Edición, Zona Horaria UTC y Sync Realtime de Asignaciones en OS: OK');
+}
+
+// =========================================================================
+// Test 87: Blindaje de Firma del Cliente (Subida Prioritaria, Cola Offline,
+//          No Sobrescritura y Realtime orden_firmas)
+// =========================================================================
+console.log('🧪 Verificando Blindaje de Firma del Cliente (Storage, orden_firmas, Offline y Realtime)...');
+{
+  const { JSDOM } = await import('jsdom');
+  const { verDetalle, guardarFirmaCanvas, inicializarCanvasFirma } = await import('../src/modules/ordenes_detalle.js');
+
+  const domFirm = new JSDOM(`<!DOCTYPE html><html><body>
+    <div id="modal-detalle-overlay" class="modal-overlay open">
+      <h2 id="detalle-title"></h2>
+      <span id="detalle-header-status-badge"></span>
+      <div id="detalle-body"></div>
+    </div>
+  </body></html>`, { url: 'http://localhost/' });
+
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLS = globalThis.localStorage;
+  const prevOrdenes = globalThis.ordenes;
+  const prevUsuarios = globalThis.usuarios;
+  const prevTickets = globalThis.tickets;
+  const prevSession = globalThis.currentSession;
+  const prevLucide = globalThis.lucide;
+  const prevBadge = globalThis.badgeEstado;
+  const prevSafeSet = globalThis.safeSetJSON;
+  const prevNotify = globalThis.mostrarNotificacion;
+  const prevCalcEst = globalThis.calcularEstadoOrden;
+  const prevRenderTabla = globalThis.renderTabla;
+
+  const origCreateEl = domFirm.window.document.createElement.bind(domFirm.window.document);
+  domFirm.window.document.createElement = (tag, opts) => {
+    const el = origCreateEl(tag, opts);
+    if (String(tag).toLowerCase() === 'canvas') {
+      el.getContext = () => ({
+        fillStyle: '#fff',
+        fillRect: () => {},
+        drawImage: () => {},
+        clearRect: () => {},
+        beginPath: () => {},
+        moveTo: () => {},
+        lineTo: () => {},
+        stroke: () => {},
+        getImageData: () => ({ data: new Uint8ClampedArray([0, 0, 0, 255]) })
+      });
+      el.toDataURL = () => 'data:image/jpeg;base64,FAKECLIENTESIGDATA==';
+    }
+    return el;
+  };
+
+  try {
+    globalThis.document = domFirm.window.document;
+    globalThis.window = domFirm.window;
+    globalThis.localStorage = domFirm.window.localStorage;
+    globalThis.usuarios = [{ id: 'tec-1', nombre: 'Jesús Garduño gomez', rol: 'tecnico', activo: true }];
+    domFirm.window.usuarios = globalThis.usuarios;
+    globalThis.tickets = [];
+    domFirm.window.tickets = [];
+    globalThis.currentSession = { viewMode: 'tecnico', userId: 'tec-1', nombre: 'Jesús Garduño gomez' };
+    globalThis.lucide = { createIcons: () => {} };
+    domFirm.window.lucide = globalThis.lucide;
+    globalThis.badgeEstado = () => 'badge-completado';
+    globalThis.safeSetJSON = (k, v) => domFirm.window.localStorage.setItem(k, JSON.stringify(v));
+    globalThis.calcularEstadoOrden = (o) => (o.firma_cliente_base64 && o.firma_cliente_base64 !== '__DELETED__') ? 'Completado' : 'En proceso';
+    globalThis.renderTabla = () => {};
+
+    const toasts = [];
+    globalThis.mostrarNotificacion = (msg, tipo) => toasts.push({ msg, tipo });
+
+    const ordFirmMock = {
+      id: 'OS-26332-TEST',
+      folio: 'OS-26332-TEST',
+      cliente: 'INDHECA GRUPO CONSTRUCTOR',
+      estado: 'En proceso',
+      ubicacion_sitio: 'Obra Norte',
+      operador: 'Operador 1',
+      evidencias: { fotoInicio: 'https://example.com/ini.jpg', fotoFin: 'https://example.com/fin.jpg' },
+      firma_tecnico_base64: 'https://example.com/firma_tec.png',
+      firma_tecnico_nombre: 'Jesús Garduño gomez',
+      firma_tecnico_fecha: '2026-11-25T20:37:20.000Z',
+      firma_cliente_base64: null
+    };
+    globalThis.ordenes = [ordFirmMock];
+    domFirm.window.ordenes = globalThis.ordenes;
+
+    // Renderizar y preparar canvas cliente (con mock de getContext)
+    verDetalle('OS-26332-TEST');
+    const cliCanvas = domFirm.window.document.getElementById('firma-cliente-canvas');
+    cliCanvas.getContext = () => ({
+      getImageData: () => ({ data: new Uint8ClampedArray([10, 10, 10, 255]) }),
+      clearRect: () => {},
+      beginPath: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      stroke: () => {}
+    });
+    cliCanvas.width = 300;
+    cliCanvas.height = 150;
+    inicializarCanvasFirma('cliente');
+
+    // Escenario A: Fallo de red / 4G caída -> NO debe marcar _synced=true, debe encolar en sync queue y mostrar warning (no success falso)
+    const queueOps = [];
+    domFirm.window.addToSyncQueue = (tbl, act, data) => queueOps.push({ op: 'add', tbl, act, id: data.id });
+    domFirm.window.removeFromSyncQueue = (tbl, id) => queueOps.push({ op: 'rm', tbl, id });
+    domFirm.window.syncOrdenFirmaDirecta = async () => ({ ok: false, error: 'NetworkError' });
+    domFirm.window.pushToSupabase = async () => ({ offlineQueued: true });
+
+    await guardarFirmaCanvas('OS-26332-TEST', 'cliente');
+    assert.strictEqual(ordFirmMock._synced, false, 'Si falla la subida de firma, _synced DEBE permanecer en false');
+    assert.ok(queueOps.some(q => q.op === 'add' && q.id === 'OS-26332-TEST'), 'Si falla la subida de firma, debe quedar encolada en sapi_sync_queue');
+    assert.ok(toasts.some(t => t.tipo === 'warning' && t.msg.includes('sin conexión')), 'Si falla la subida, debe avisar con warning honesto y no mentir con éxito');
+    assert.ok(domFirm.window.document.getElementById('detalle-body').innerHTML.includes('Pendiente de sincronizar a la nube'), 'Debe mostrar indicador visual de firma pendiente de sincronizar');
+
+    // Escenario B: Subida exitosa -> sustituye por URL de Storage, marca _synced=true, limpia cola y muestra success
+    ordFirmMock.firma_cliente_base64 = null;
+    verDetalle('OS-26332-TEST');
+    const cliCanvas2 = domFirm.window.document.getElementById('firma-cliente-canvas');
+    cliCanvas2.getContext = cliCanvas.getContext;
+    cliCanvas2.width = 300;
+    cliCanvas2.height = 150;
+    inicializarCanvasFirma('cliente');
+    toasts.length = 0;
+    queueOps.length = 0;
+
+    domFirm.window.syncOrdenFirmaDirecta = async (ord) => {
+      ord.firma_cliente_base64 = 'https://example.com/firmas/firma_cli_OS-26332-TEST.png';
+      return { ok: true, firmaCliUrl: ord.firma_cliente_base64 };
+    };
+    domFirm.window.pushToSupabase = async () => ({ ok: true });
+
+    await guardarFirmaCanvas('OS-26332-TEST', 'cliente');
+    assert.strictEqual(ordFirmMock._synced, true, 'Cuando sube a Storage y orden_firmas, _synced debe quedar en true');
+    assert.strictEqual(ordFirmMock.estado, 'Completado', 'La orden debe quedar en estado Completado tras firmar el cliente');
+    assert.ok(queueOps.some(q => q.op === 'add') && queueOps.some(q => q.op === 'rm'), 'Debe pre-encolar como red de seguridad y limpiar cola al confirmar subida');
+    assert.ok(toasts.some(t => t.tipo === 'success' && t.msg.includes('sincronizada en la nube')), 'Debe confirmar sincronización en la nube cuando termina con éxito');
+
+    // Verificaciones estáticas de paridad en supabaseSync.js y ordenes_detalle.js
+    const rootDir = process.cwd();
+    const supaSyncSrc = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+    assert.ok(supaSyncSrc.includes('async function syncOrdenFirmaDirecta'), 'supabaseSync.js debe definir syncOrdenFirmaDirecta');
+    assert.ok(supaSyncSrc.includes("table: 'orden_firmas'"), 'supabaseSync.js debe suscribirse a orden_firmas en Realtime');
+    assert.ok(supaSyncSrc.includes("tableName === 'orden_firmas'"), 'supabaseSync.js debe manejar eventos Realtime de orden_firmas');
+    assert.ok(supaSyncSrc.includes('let firmasSyncOk = true;') && supaSyncSrc.includes('localItems[idx]._synced = allSubPartsOk;'), 'Direct Push no debe marcar _synced=true si falla orden_firmas, orden_bitacora o media');
+    assert.ok(supaSyncSrc.includes('let recoveredLocalFirma = false;'), 'Full Sync debe auto-recuperar firmas locales atascadas sin subir');
+
+    const detRoot = fs.readFileSync(path.join(rootDir, 'ordenes_detalle.js'), 'utf8');
+    const detMod = fs.readFileSync(path.join(rootDir, 'src/modules/ordenes_detalle.js'), 'utf8');
+    assert.ok(detRoot.includes('async function guardarFirmaCanvas') && detMod.includes('async function guardarFirmaCanvas'), 'guardarFirmaCanvas debe ser async en raíz y src/modules');
+    assert.ok(detRoot.includes('window.syncOrdenFirmaDirecta') && detMod.includes('window.syncOrdenFirmaDirecta'), 'guardarFirmaCanvas debe invocar syncOrdenFirmaDirecta en raíz y src/modules');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevLS;
+    globalThis.ordenes = prevOrdenes;
+    globalThis.usuarios = prevUsuarios;
+    globalThis.tickets = prevTickets;
+    globalThis.currentSession = prevSession;
+    globalThis.lucide = prevLucide;
+    globalThis.badgeEstado = prevBadge;
+    globalThis.safeSetJSON = prevSafeSet;
+    globalThis.mostrarNotificacion = prevNotify;
+    globalThis.calcularEstadoOrden = prevCalcEst;
+    globalThis.renderTabla = prevRenderTabla;
+  }
+
+  console.log('  ✅ Blindaje de Firma del Cliente (Subida Prioritaria, Cola Offline, No Sobrescritura y Realtime): OK');
+}
+
+console.log('Test 88: Auditoría Global Anti-Pérdida de Datos (Media, PDFs, Payloads Parciales, Estado, Bitácora, Gastos, Levantamientos y Rentas)');
+{
+  const rootDir = process.cwd();
+  const supaSyncSrc = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+
+  // 1. Helper unificado syncOrdenMediaDirecta cubre evidencias, cierre_papel_pdf y ref_utilizadas[].fotoUrl
+  assert.ok(supaSyncSrc.includes('async function syncOrdenMediaDirecta(item)'), 'supabaseSync.js debe definir syncOrdenMediaDirecta');
+  assert.ok(supaSyncSrc.includes("failedFields.push('cierre_papel_pdf')"), 'syncOrdenMediaDirecta debe subir y rastrear fallos de cierre_papel_pdf');
+  assert.ok(supaSyncSrc.includes('ref_utilizadas[${i}].fotoUrl'), 'syncOrdenMediaDirecta debe subir y rastrear fallos de fotos de refacciones');
+
+  // 2. Direct Push: hidratación de payloads parciales, subida media previa a ordenToRow, protección de estado/cierre_papel_pdf y sin tragar errores de bitácora/timeout
+  assert.ok(supaSyncSrc.includes('if (!item.folio && !item.cliente)'), 'Direct Push debe hidratar payloads parciales de orden antes de ordenToRow');
+  assert.ok(supaSyncSrc.includes('const mediaRes = await syncOrdenMediaDirecta(item);'), 'Direct Push debe subir media base64 antes de que ordenToRow limpie data:');
+  assert.ok(supaSyncSrc.includes("select('evidencias, estado, cierre_papel_pdf"), 'Direct Push debe proteger estado y cierre_papel_pdf remotos contra dispositivos desactualizados');
+  assert.ok(supaSyncSrc.includes('const allowDowngrade = Boolean(options.allowStateDowngrade'), 'Direct Push debe impedir degradar Completado/Cerrada salvo permiso explícito');
+  assert.ok(supaSyncSrc.includes('let bitacoraSyncOk = true;') && supaSyncSrc.includes('bitacoraSyncOk = false;'), 'Direct Push no debe tragar errores de orden_bitacora');
+  assert.ok(supaSyncSrc.includes('let lightweightFallbackUsed = false;'), 'Direct Push no debe marcar _synced=true tras un statement timeout 57014');
+
+  // 3. Sync Queue: sin tragar fallos de Storage en ordenes, gastos y levantamientos (y sin borrar fotos fallidas de evidencias_base64)
+  assert.ok(supaSyncSrc.includes('const gastosMediaFailed = [];') && supaSyncSrc.includes('Error subiendo adjuntos de gasto a Storage'), 'Sync Queue debe reintentar gastos si falla subida de evidencia/PDF/XML a Storage');
+  assert.ok(supaSyncSrc.includes('const failedLevKeys = [];') && supaSyncSrc.includes('const remainingBase64 = {};'), 'Sync Queue debe conservar en evidencias_base64 las fotos de levantamiento que fallaron');
+  assert.ok(supaSyncSrc.includes('let recoveredLocalMedia = false;'), 'Full Sync debe auto-encolar media/PDFs locales atascados');
+  assert.ok(supaSyncSrc.includes("item.table === 'servicios_preventivos'") && supaSyncSrc.includes("item.table === 'servicios_no_preventivos'"), 'Full Sync debe fusionar cola offline pendiente de servicios preventivos y no preventivos');
+
+  // 4. Paridad raíz vs src/modules en ordenes_detalle.js (sin payloads parciales en verDetalle, cierres con await y toasts honestos)
+  const detRoot = fs.readFileSync(path.join(rootDir, 'ordenes_detalle.js'), 'utf8');
+  const detMod = fs.readFileSync(path.join(rootDir, 'src/modules/ordenes_detalle.js'), 'utf8');
+  for (const [label, src] of [['root', detRoot], ['src/modules', detMod]]) {
+    assert.ok(!src.includes("{ id: ordenTarget.id, reembolso_km: true }"), `${label} ordenes_detalle.js no debe enviar objeto parcial de orden en verDetalle`);
+    assert.ok(src.includes("window.pushToSupabase('ordenes', ordenTarget)"), `${label} ordenes_detalle.js debe enviar ordenTarget completo en verDetalle`);
+    assert.ok(src.includes("await window.pushToSupabase('ordenes', targetList[idx])"), `${label} ordenes_detalle.js debe hacer await en confirmarCierrePapel`);
+    assert.ok(src.includes("await window.pushToSupabase('ordenes', ordenes[idx], { allowStateDowngrade: true })"), `${label} ordenes_detalle.js debe pasar allowStateDowngrade en reapertura/limpiarFirma`);
+  }
+
+  // 5. Paridad raíz vs src/modules en ordenes_form.js (preservar cierre_papel_* y admin closure, await push)
+  const formRoot = fs.readFileSync(path.join(rootDir, 'ordenes_form.js'), 'utf8');
+  const formMod = fs.readFileSync(path.join(rootDir, 'src/modules/ordenes_form.js'), 'utf8');
+  for (const [label, src] of [['root', formRoot], ['src/modules', formMod]]) {
+    assert.ok(src.includes('orden.cierre_papel_pdf = oVieja.cierre_papel_pdf || null;'), `${label} ordenes_form.js debe preservar cierre_papel_pdf al editar orden`);
+    assert.ok(src.includes('orden.fecha_cierre_admin = oVieja.fecha_cierre_admin || null;'), `${label} ordenes_form.js debe preservar fecha_cierre_admin al editar orden`);
+    assert.ok(src.includes("await window.pushToSupabase('ordenes', orden, { allowStateDowngrade:"), `${label} ordenes_form.js debe hacer await en pushToSupabase`);
+  }
+
+  // 6. Paridad raíz vs src/modules en ordenes_bitacora.js, gastos.js y levantamientos.js
+  const bitRoot = fs.readFileSync(path.join(rootDir, 'ordenes_bitacora.js'), 'utf8');
+  const bitMod = fs.readFileSync(path.join(rootDir, 'src/modules/ordenes_bitacora.js'), 'utf8');
+  for (const [label, src] of [['root', bitRoot], ['src/modules', bitMod]]) {
+    assert.ok(src.includes('async function guardarNotaBitacora()'), `${label} ordenes_bitacora.js debe declarar guardarNotaBitacora como async`);
+    assert.ok(src.includes("pushRes = await window.pushToSupabase('ordenes', o);"), `${label} ordenes_bitacora.js debe hacer await en guardarNotaBitacora`);
+  }
+
+  const gasRoot = fs.readFileSync(path.join(rootDir, 'gastos.js'), 'utf8');
+  const gasMod = fs.readFileSync(path.join(rootDir, 'src/modules/gastos.js'), 'utf8');
+  for (const [label, src] of [['root', gasRoot], ['src/modules', gasMod]]) {
+    assert.ok(src.includes('const isOfflineGasto ='), `${label} gastos.js debe advertir con toast warning si se guarda gasto sin conexión`);
+  }
+
+  const levRoot = fs.readFileSync(path.join(rootDir, 'levantamientos.js'), 'utf8');
+  const levMod = fs.readFileSync(path.join(rootDir, 'src/modules/levantamientos.js'), 'utf8');
+  for (const [label, src] of [['root', levRoot], ['src/modules', levMod]]) {
+    assert.ok(src.includes('const isOfflineLev ='), `${label} levantamientos.js debe advertir con toast warning si se guarda levantamiento sin conexión`);
+  }
+
+  console.log('  ✅ Auditoría Global Anti-Pérdida de Datos (Media, PDFs, Payloads Parciales, Estado, Bitácora, Gastos, Levantamientos y Rentas): OK');
+}
+
 console.log('\n🎉 ¡TODAS LAS PRUEBAS DE MÓDULOS PASARON CON ÉXITO (100%)!\n');
 process.exit(0);
 

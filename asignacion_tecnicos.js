@@ -94,10 +94,14 @@
     const container = document.getElementById('at-tecnicos-container');
     if (container) {
       container.innerHTML = '';
-      const assigned = o.tecnicosAsignados || [];
+      const normTec = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
+      const assigned = (Array.isArray(o.tecnicosAsignados) && o.tecnicosAsignados.length > 0)
+        ? o.tecnicosAsignados
+        : (o.tecnico ? String(o.tecnico).split(',').map(s => s.trim()).filter(Boolean) : []);
       const userList = _getUsuarios();
       userList.filter(u => ['tecnico', 'supervisor'].includes(u.rol) && (_isTestMode() || !_isTestUser(u))).forEach(u => {
-        const isChecked = assigned.includes(u.nombre);
+        const uNorm = normTec(u.nombre);
+        const isChecked = assigned.some(a => a === u.id || normTec(a) === uNorm);
         container.innerHTML += `
           <label style="display:flex; align-items:flex-start; gap:0.5rem; cursor:pointer; background: var(--bg-body); padding: 0.5rem; border: 1px solid var(--border); border-radius: 4px; font-size: 0.85rem;">
             <input type="checkbox" name="at-tecnicos" value="${u.nombre}" ${isChecked ? 'checked' : ''} style="width:16px; height:16px; margin:0; margin-top:1px; flex-shrink:0;"/>
@@ -1557,12 +1561,23 @@
         const entradaHora = specificEntrada || '08:00';
         const salidaHora = specificSalida || '18:00';
 
-        const inicioISO = `${f}T${entradaHora}:00`;
-        const finISO = `${f}T${salidaHora}:00`;
-
         const isTodoElDiaType = ['Vacaciones', 'Descanso'].includes(specificTipo);
-        const startDateTime = isTodoElDiaType ? f : inicioISO;
-        const endDateTime = isTodoElDiaType ? f : finISO;
+        let startDateTime = f;
+        let endDateTime = f;
+        if (!isTodoElDiaType) {
+          let endDateStr = f;
+          if (salidaHora < entradaHora) {
+            const dEndDay = new Date(`${f}T00:00:00`);
+            if (!isNaN(dEndDay.getTime())) {
+              dEndDay.setDate(dEndDay.getDate() + 1);
+              endDateStr = `${dEndDay.getFullYear()}-${String(dEndDay.getMonth() + 1).padStart(2, '0')}-${String(dEndDay.getDate()).padStart(2, '0')}`;
+            }
+          }
+          const dIni = new Date(`${f}T${entradaHora}:00`);
+          const dFin = new Date(`${endDateStr}T${salidaHora}:00`);
+          startDateTime = !isNaN(dIni.getTime()) ? dIni.toISOString() : `${f}T${entradaHora}:00`;
+          endDateTime = !isNaN(dFin.getTime()) ? dFin.toISOString() : `${endDateStr}T${salidaHora}:00`;
+        }
 
         const effectiveSandbox = isSandbox || (usr && _isTestUser(usr)) || (tecnico && _isTestUser({ nombre: tecnico }));
 

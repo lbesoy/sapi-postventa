@@ -411,7 +411,7 @@ function actualizarEventoCalendarioDesdeBitacora(orden, bitacoraEntry) {
   }
 }
 
-function guardarNotaBitacora() {
+async function guardarNotaBitacora() {
   if (typeof document === 'undefined') return;
   const puedeLlenar = ['tecnico', 'supervisor', 'superadmin', 'admin'].includes(currentSession.viewMode);
   if (!puedeLlenar) {
@@ -689,7 +689,10 @@ function guardarNotaBitacora() {
     }
   }
 
-  o.estado = calcularEstadoOrden(o);
+  const estadoPrevio = String(o.estado || '').trim().toLowerCase();
+  if (estadoPrevio !== 'cerrada' && estadoPrevio !== 'cerrado' && !o.cierre_papel_pdf) {
+    o.estado = calcularEstadoOrden(o);
+  }
   o._synced = false;
   
   if (typeof window !== 'undefined' && Array.isArray(window.ordenes)) {
@@ -699,12 +702,15 @@ function guardarNotaBitacora() {
   }
 
   safeSetJSON('sapi_ordenes', ordenes);
+  let pushRes = null;
+  let pushFailed = false;
   if (window.pushToSupabase) {
     try {
-      const p = window.pushToSupabase('ordenes', o);
-      if (p && typeof p.catch === 'function') p.catch(e => console.warn('[Bitácora] Push error:', e?.message || e));
+      pushRes = await window.pushToSupabase('ordenes', o);
     } catch (errP) {
+      pushFailed = true;
       console.warn('[Bitácora] Push error:', errP?.message || errP);
+      if (typeof window.addToSyncQueue === 'function') window.addToSyncQueue('ordenes', 'upsert', o);
     }
   }
 
@@ -713,7 +719,13 @@ function guardarNotaBitacora() {
     window.trackTelemetryEvent(act, { id: o.id, folio: o.folio, cliente: o.cliente });
   }
   
-  mostrarNotificacion(window.currentBitacoraEntryId ? 'Bitácora actualizada.' : 'Entrada de bitácora guardada.', 'success');
+  const isPendingCloud = pushFailed || Boolean(pushRes && (pushRes.offlineQueued || pushRes.partialSync));
+  mostrarNotificacion(
+    isPendingCloud
+      ? 'Avance guardado localmente. Pendiente de sincronizar a la nube al recuperar conexión.'
+      : (window.currentBitacoraEntryId ? 'Bitácora actualizada.' : 'Entrada de bitácora guardada.'),
+    isPendingCloud ? 'warning' : 'success'
+  );
   cerrarBitacora();
   verDetalle(o.id); // Recargar modal
   renderTabla();

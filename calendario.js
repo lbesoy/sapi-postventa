@@ -432,8 +432,9 @@ function renderCalendario() {
           cleanNotaLower.includes('pendiente de reporte');
         const hasTechnicianReport = !isSupervisorTemplate && cleanNotaSinTags.length > 15;
 
-        // Es realizado si el flag está en true, o si contiene un reporte real de campo del técnico o evidencias/firmas
-        const isRealizado = b.realizado === true || (b.realizado !== false && (hasTechnicianReport || hasRealContent)) || (hasTechnicianReport && !isSupervisorTemplate);
+        // Es realizado si el flag está en true, o si no está marcado explícitamente como pendiente (false) y contiene un reporte real de campo del técnico o evidencias/firmas
+        const hasFieldEvidence = hasRealContent || Boolean(b.desviacion);
+        const isRealizado = b.realizado === true || (b.realizado !== false && (hasTechnicianReport || hasRealContent)) || (b.realizado === false && hasFieldEvidence);
         const esAsignacionPendiente = !isRealizado;
 
         let eventColor = '#ef4444'; // Rojo: Trabajo realizado sin asignación por defecto
@@ -1038,7 +1039,56 @@ function abrirRegistrarActividad() {
 
 function mostrarDetalleEventoAdministrativo(eventId) {
   const adminEvents = JSON.parse(localStorage.getItem('sapi_calendario_eventos') || '[]');
-  const e = adminEvents.find(x => x.id === eventId);
+  const cleanId = String(eventId || '').replace(/^bit-/, '');
+  let e = adminEvents.find(x => x && (x.id === eventId || x.id === cleanId || x.id === `bit-${cleanId}` || String(x.id || '').replace(/^bit-/, '') === cleanId));
+
+  let bitacoraEntry = null;
+  let parentOrd = null;
+  const allOrds = (typeof ordenes !== 'undefined' && Array.isArray(ordenes)) ? ordenes : ((typeof window !== 'undefined' && Array.isArray(window.ordenes)) ? window.ordenes : []);
+  if (e && e.ordenId) {
+    parentOrd = allOrds.find(o => o && o.id === e.ordenId) || null;
+    if (parentOrd && Array.isArray(parentOrd.bitacora)) {
+      bitacoraEntry = parentOrd.bitacora.find(b => b && (b.id === e.id || b.id === cleanId || String(b.id || '').replace(/^bit-/, '') === cleanId)) || null;
+    }
+  }
+  if (!bitacoraEntry) {
+    for (const ord of allOrds) {
+      if (!ord || !Array.isArray(ord.bitacora)) continue;
+      const found = ord.bitacora.find(b => b && (b.id === eventId || b.id === cleanId || String(b.id || '').replace(/^bit-/, '') === cleanId));
+      if (found) {
+        bitacoraEntry = found;
+        parentOrd = ord;
+        break;
+      }
+    }
+  }
+
+  // Fallback: si la asignación existe en o.bitacora pero no en sapi_calendario_eventos, construir el objeto editable
+  if (!e && bitacoraEntry && parentOrd) {
+    const bitFecha = bitacoraEntry.fecha ? (String(bitacoraEntry.fecha).includes('T') ? String(bitacoraEntry.fecha).split('T')[0] : String(bitacoraEntry.fecha)) : '';
+    const ent = bitacoraEntry.entrada || '09:00';
+    const sal = bitacoraEntry.salida || '18:00';
+    const usrMatch = (typeof usuarios !== 'undefined' && Array.isArray(usuarios))
+      ? usuarios.find(u => u && (u.id === bitacoraEntry.tecnico || u.id === bitacoraEntry.tecnicoId || (typeof matchTecnico === 'function' && matchTecnico(u.nombre, bitacoraEntry.tecnico))))
+      : null;
+    e = {
+      id: bitacoraEntry.id || cleanId,
+      titulo: `${bitacoraEntry.tipo || 'Servicio'}: ${parentOrd.cliente || 'Cliente'}`,
+      tipo: bitacoraEntry.tipo || 'Servicio',
+      tecnicoId: usrMatch ? usrMatch.id : (bitacoraEntry.tecnicoId || ''),
+      tecnicoNombre: usrMatch ? usrMatch.nombre : (bitacoraEntry.tecnico || ''),
+      ordenId: parentOrd.id,
+      fechaInicio: bitFecha ? `${bitFecha}T${ent}:00` : '',
+      start: bitFecha ? `${bitFecha}T${ent}:00` : '',
+      fechaFin: bitFecha ? `${bitFecha}T${sal}:00` : '',
+      end: bitFecha ? `${bitFecha}T${sal}:00` : '',
+      entrada: ent,
+      salida: sal,
+      todoElDia: false,
+      allDay: false,
+      descripcion: bitacoraEntry.nota || ''
+    };
+  }
   if (!e) return;
 
   // Llenar dropdown de técnicos
@@ -1051,11 +1101,18 @@ function mostrarDetalleEventoAdministrativo(eventId) {
   const activeOrds = getFilteredOrders().filter(o => o.estado !== 'Finalizado');
   selectOrden.innerHTML = '<option value="">Ninguna</option>' + activeOrds.map(o => `<option value="${o.id}">[${o.folio || 'S/N'}] ${o.cliente} - ${o.tipo}</option>`).join('');
 
+  let resolvedTecId = e.tecnicoId || '';
+  if (!resolvedTecId && (e.tecnicoNombre || bitacoraEntry?.tecnico)) {
+    const targetName = e.tecnicoNombre || bitacoraEntry.tecnico;
+    const matchedTec = tecs.find(u => u && (u.id === targetName || (typeof matchTecnico === 'function' ? matchTecnico(u.nombre, targetName) : u.nombre === targetName)));
+    if (matchedTec) resolvedTecId = matchedTec.id;
+  }
+
   document.getElementById('mra-id').value = e.id;
   document.getElementById('mra-titulo-modal').innerHTML = '<i data-lucide="edit" style="width:20px; height:20px; color:var(--accent);"></i> Editar Actividad';
   document.getElementById('mra-titulo').value = e.titulo || '';
   document.getElementById('mra-tipo').value = e.tipo || 'Junta';
-  document.getElementById('mra-tecnico').value = e.tecnicoId || '';
+  document.getElementById('mra-tecnico').value = resolvedTecId;
   document.getElementById('mra-orden').value = e.ordenId || '';
   document.getElementById('mra-descripcion').value = e.descripcion || '';
   document.getElementById('mra-todo-el-dia').checked = e.todoElDia || e.allDay || false;
@@ -1068,18 +1125,32 @@ function mostrarDetalleEventoAdministrativo(eventId) {
     const pad = (num) => String(num).padStart(2, '0');
     return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
   };
-  document.getElementById('mra-inicio').value = cleanDateForInput(e.fechaInicio || e.start);
-  document.getElementById('mra-fin').value = cleanDateForInput(e.fechaFin || e.end);
+
+  // Si existe la entrada en o.bitacora con fecha + entrada local, usarla como fuente de verdad para evitar desfase UTC (-6h) en registros históricos
+  let inicioInputVal = cleanDateForInput(e.fechaInicio || e.start);
+  let finInputVal = cleanDateForInput(e.fechaFin || e.end);
+  if (bitacoraEntry && bitacoraEntry.fecha && bitacoraEntry.entrada) {
+    const bitDate = String(bitacoraEntry.fecha).includes('T') ? String(bitacoraEntry.fecha).split('T')[0] : String(bitacoraEntry.fecha);
+    const bitEnt = String(bitacoraEntry.entrada).substring(0, 5);
+    inicioInputVal = `${bitDate}T${bitEnt}`;
+    if (bitacoraEntry.salida) {
+      const bitSal = String(bitacoraEntry.salida).substring(0, 5);
+      let bitEndDate = bitDate;
+      if (bitSal < bitEnt) {
+        const dNext = new Date(`${bitDate}T00:00:00`);
+        if (!isNaN(dNext.getTime())) {
+          dNext.setDate(dNext.getDate() + 1);
+          bitEndDate = `${dNext.getFullYear()}-${String(dNext.getMonth() + 1).padStart(2, '0')}-${String(dNext.getDate()).padStart(2, '0')}`;
+        }
+      }
+      finInputVal = `${bitEndDate}T${bitSal}`;
+    }
+  }
+  document.getElementById('mra-inicio').value = inicioInputVal;
+  document.getElementById('mra-fin').value = finInputVal;
 
   // Llenar campos de traslado si existen
   if (document.getElementById('mra-fecha-inicio-traslado')) {
-    let bitacoraEntry = null;
-    if (e.ordenId) {
-      const ord = ordenes.find(o => o.id === e.ordenId);
-      if (ord && ord.bitacora) {
-        bitacoraEntry = ord.bitacora.find(b => b.id === e.id);
-      }
-    }
     const hasTraslado = bitacoraEntry && (bitacoraEntry.horas_traslado || bitacoraEntry.horas_regreso || bitacoraEntry.fecha_inicio_traslado || bitacoraEntry.fecha_fin_regreso);
     if (hasTraslado) {
       document.getElementById('mra-fecha-inicio-traslado').value = bitacoraEntry.fecha_inicio_traslado || '';
@@ -1209,8 +1280,12 @@ async function guardarActividadCalendario() {
     cleanInicio = inicio.substring(0, 10);
     cleanFin = fin ? fin.substring(0, 10) : null;
   } else {
-    if (inicio && inicio.length === 16) cleanInicio = `${inicio}:00`;
-    if (fin && fin.length === 16) cleanFin = `${fin}:00`;
+    const rawIni = (inicio && inicio.length === 16) ? `${inicio}:00` : inicio;
+    const rawFin = (fin && fin.length === 16) ? `${fin}:00` : fin;
+    const dIniIso = rawIni ? new Date(rawIni) : null;
+    const dFinIso = rawFin ? new Date(rawFin) : null;
+    cleanInicio = (dIniIso && !isNaN(dIniIso.getTime())) ? dIniIso.toISOString() : rawIni;
+    cleanFin = (dFinIso && !isNaN(dFinIso.getTime())) ? dFinIso.toISOString() : (rawFin || null);
   }
 
   let entrada = '';
@@ -1249,7 +1324,8 @@ async function guardarActividadCalendario() {
 
   // Guardar de forma reactiva y offline-first
   const localEventos = JSON.parse(localStorage.getItem('sapi_calendario_eventos') || '[]');
-  const idx = localEventos.findIndex(x => x.id === eventoObj.id);
+  const cleanEventoId = String(eventoObj.id || '').replace(/^bit-/, '');
+  const idx = localEventos.findIndex(x => x && (x.id === eventoObj.id || String(x.id || '').replace(/^bit-/, '') === cleanEventoId));
   if (idx > -1) {
     localEventos[idx] = { ...localEventos[idx], ...eventoObj };
   } else {
@@ -1265,14 +1341,14 @@ async function guardarActividadCalendario() {
         const o = ordenes[oIndex];
         if (!o.bitacora) o.bitacora = [];
         
-        const existIdx = o.bitacora.findIndex(b => b.id === eventoObj.id);
+        const existIdx = o.bitacora.findIndex(b => b && (b.id === eventoObj.id || String(b.id || '').replace(/^bit-/, '') === cleanEventoId));
         const fechaISO = inicio.substring(0, 10);
         const yaReportado = existIdx > -1 ? o.bitacora[existIdx].realizado === true : false;
         const notaExistente = existIdx > -1 ? (o.bitacora[existIdx].nota || '') : '';
-        const esNotaDeCampo = notaExistente && !notaExistente.includes('Programado por supervisor') && !notaExistente.includes('Pendiente de llenado') && notaExistente.length > 15;
+        const esNotaDeCampo = Boolean(yaReportado && notaExistente && !notaExistente.includes('Programado por supervisor') && !notaExistente.includes('Pendiente de llenado') && notaExistente.length > 15);
 
         const nuevaEntrada = {
-          id: eventoObj.id,
+          id: existIdx > -1 ? o.bitacora[existIdx].id : eventoObj.id,
           fecha: fechaISO,
           tecnico: tecnicoNombre || 'Sin Asignar',
           tipo: tipo,
@@ -1287,18 +1363,19 @@ async function guardarActividadCalendario() {
           fecha_fin_regreso: mraFechaFinRegresoDate || null,
           hora_fin_regreso: mraHoraFinRegreso || null,
           horas_regreso: mraHorasRegreso ? parseFloat(mraHorasRegreso) : null,
-          realizado: yaReportado || esNotaDeCampo,
+          realizado: Boolean(yaReportado),
           asignadoPorName: activeUserName,
           asignadoPorId: activeUserId
         };
 
         if (existIdx > -1) {
-          if (o.bitacora[existIdx].realizado !== true && !esNotaDeCampo) {
+          if (o.bitacora[existIdx].realizado !== true) {
             const origAsignado = o.bitacora[existIdx].asignadoPorName || activeUserName;
             const origAsignadoId = o.bitacora[existIdx].asignadoPorId || activeUserId;
             o.bitacora[existIdx] = { 
               ...o.bitacora[existIdx], 
               ...nuevaEntrada,
+              realizado: false,
               asignadoPorName: origAsignado,
               asignadoPorId: origAsignadoId
             };
@@ -1346,6 +1423,13 @@ async function guardarActividadCalendario() {
   document.getElementById('modal-registrar-actividad-overlay').classList.remove('open');
   if (typeof renderCalendario === 'function') {
     renderCalendario();
+  }
+  if (typeof window !== 'undefined' && window.currentDetalleOrdenId && document.getElementById('modal-detalle-overlay')?.classList.contains('open')) {
+    if (typeof verDetalle === 'function') {
+      verDetalle(window.currentDetalleOrdenId);
+    } else if (typeof window.verDetalle === 'function') {
+      window.verDetalle(window.currentDetalleOrdenId);
+    }
   }
   if (window.mostrarNotificacion) {
     window.mostrarNotificacion("Actividad guardada exitosamente.", "success");
