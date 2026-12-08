@@ -2865,3 +2865,18 @@ document.addEventListener('keydown', function(e) {
     }
   }
 });
+
+// Si el usuario abrió la pestaña de Junta antes de que terminara de cargar juntas.js, renderizar de inmediato
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  const juntaEl = document.getElementById('dash-content-junta');
+  const isJuntaVisible = juntaEl && juntaEl.style.display && juntaEl.style.display !== 'none';
+  if (window._pendingJuntaRender || isJuntaVisible) {
+    window._pendingJuntaRender = false;
+    try {
+      window.poblarFiltrosJuntaSelectores();
+      window.renderJuntaRevision();
+    } catch (eInitJ) {
+      console.warn('[Juntas] Error en render diferido tras carga:', eInitJ);
+    }
+  }
+}

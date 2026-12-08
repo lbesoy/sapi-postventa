@@ -5845,6 +5845,63 @@ console.log('Test 88: Auditoría Global Anti-Pérdida de Datos (Media, PDFs, Pay
   console.log('  ✅ Auditoría Global Anti-Pérdida de Datos (Media, PDFs, Payloads Parciales, Estado, Bitácora, Gastos, Levantamientos y Rentas): OK');
 }
 
+console.log('Test 89: Blindaje de Carga Temprana de Revisión de Juntas (setDashView + Paralelización de Scripts)');
+{
+  const rootDir = process.cwd();
+  const dashRoot = fs.readFileSync(path.join(rootDir, 'dashboard.js'), 'utf8');
+  const dashMod = fs.readFileSync(path.join(rootDir, 'src/modules/dashboard.js'), 'utf8');
+  const junRoot = fs.readFileSync(path.join(rootDir, 'juntas.js'), 'utf8');
+  const junMod = fs.readFileSync(path.join(rootDir, 'src/modules/juntas.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+
+  for (const [label, src] of [['root', dashRoot], ['src/modules', dashMod]]) {
+    assert.ok(src.includes("typeof window.poblarFiltrosJuntaSelectores === 'function'"), `${label} dashboard.js debe validar existencia de poblarFiltrosJuntaSelectores antes de invocarlo`);
+    assert.ok(src.includes('window._pendingJuntaRender = true;'), `${label} dashboard.js debe marcar _pendingJuntaRender si juntas.js aún está cargando`);
+  }
+  for (const [label, src] of [['root', junRoot], ['src/modules', junMod]]) {
+    assert.ok(src.includes('window._pendingJuntaRender'), `${label} juntas.js debe auto-renderizar si había un render diferido pendiente`);
+  }
+
+  // Verificar orden: juntas.js debe cargarse inmediatamente después de dashboard.js y con descarga paralela ordenada (async = false)
+  const idxDash = indexHtml.indexOf('"dashboard.js?v=2"');
+  const idxJunta = indexHtml.indexOf('"juntas.js?v=3"');
+  assert.ok(idxDash > -1 && idxJunta > idxDash && (idxJunta - idxDash) < 60, 'index.html debe cargar juntas.js inmediatamente después de dashboard.js');
+  assert.ok(indexHtml.includes('scripts.forEach(function(src)'), 'index.html debe descargar scripts en paralelo con ejecución ordenada async=false');
+
+  // Prueba funcional en JSDOM: llamar setDashView('junta') sin poblarFiltrosJuntaSelectores NO debe lanzar TypeError
+  const { JSDOM } = await import('jsdom');
+  const { setDashView } = await import('../src/modules/dashboard.js');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  try {
+    const domJ = new JSDOM(`<!doctype html><html><body>
+      <button id="btn-dash-v2"></button>
+      <button id="btn-dash-tecnicos"></button>
+      <button id="btn-dash-junta"></button>
+      <div id="dash-content-v2"></div>
+      <div id="dash-content-tecnicos"></div>
+      <div id="dash-content-junta" style="display:none;"></div>
+      <div id="dash-date-filter-container"></div>
+    </body></html>`);
+    globalThis.document = domJ.window.document;
+    globalThis.window = domJ.window;
+    delete globalThis.window.poblarFiltrosJuntaSelectores;
+    delete globalThis.window.renderJuntaRevision;
+
+    assert.doesNotThrow(() => setDashView('junta'), 'setDashView("junta") no debe lanzar TypeError si juntas.js aún no cargó');
+    assert.strictEqual(globalThis.window._pendingJuntaRender, true, 'Debe marcar _pendingJuntaRender = true para render diferido');
+    if (globalThis.window._juntaWaitTimer) {
+      clearInterval(globalThis.window._juntaWaitTimer);
+      globalThis.window._juntaWaitTimer = null;
+    }
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+  }
+
+  console.log('  ✅ Blindaje de Carga Temprana de Revisión de Juntas (setDashView + Paralelización de Scripts): OK');
+}
+
 console.log('\n🎉 ¡TODAS LAS PRUEBAS DE MÓDULOS PASARON CON ÉXITO (100%)!\n');
 process.exit(0);
 

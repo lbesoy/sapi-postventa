@@ -2775,6 +2775,20 @@ if (typeof window !== 'undefined') {
   window.ocultarTooltipDesglose = ocultarTooltipDesglose;
   window.generarContenidoTooltipDesglose = generarContenidoTooltipDesglose;
   window.obtenerCrearJuntaTooltip = obtenerCrearJuntaTooltip;
+
+  if (typeof document !== 'undefined') {
+    const juntaEl = document.getElementById('dash-content-junta');
+    const isJuntaVisible = juntaEl && juntaEl.style.display && juntaEl.style.display !== 'none';
+    if (window._pendingJuntaRender || isJuntaVisible) {
+      window._pendingJuntaRender = false;
+      try {
+        window.poblarFiltrosJuntaSelectores();
+        window.renderJuntaRevision();
+      } catch (eInitJ) {
+        console.warn('[Juntas] Error en render diferido tras carga:', eInitJ);
+      }
+    }
+  }
 }
 
 export {

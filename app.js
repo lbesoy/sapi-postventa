@@ -2581,10 +2581,10 @@ function reRenderActiveView() {
   try { actualizarFiltrosPersonal(); } catch (e) { console.error('Error updating personal filters:', e); }
 
   try {
-    if (view === 'clientes') renderClientes();
-    if (view === 'maquinaria') renderMaquinaria();
-    if (view === 'calendario') renderCalendario();
-    if (view === 'sitios') renderSitios();
+    if (view === 'clientes' && typeof renderClientes === 'function') renderClientes();
+    if (view === 'maquinaria' && typeof renderMaquinaria === 'function') renderMaquinaria();
+    if (view === 'calendario' && typeof renderCalendario === 'function') renderCalendario();
+    if (view === 'sitios' && typeof renderSitios === 'function') renderSitios();
     if (view === 'config') {
       renderUsuariosList();
       renderTecnicosConfig();
@@ -3011,10 +3011,10 @@ function setupNav() {
       updateTopbarButtons(view, currentSession.viewMode);
 
       try {
-        if (view === 'clientes') renderClientes();
-        if (view === 'maquinaria') renderMaquinaria();
-        if (view === 'calendario') renderCalendario();
-        if (view === 'sitios') renderSitios();
+        if (view === 'clientes' && typeof renderClientes === 'function') renderClientes();
+        if (view === 'maquinaria' && typeof renderMaquinaria === 'function') renderMaquinaria();
+        if (view === 'calendario' && typeof renderCalendario === 'function') renderCalendario();
+        if (view === 'sitios' && typeof renderSitios === 'function') renderSitios();
         if (view === 'config') {
           renderUsuariosList();
           renderTecnicosConfig();

@@ -11932,7 +11932,8 @@
         "tickets_detalle.js?v=441",
         "app_migrations.js?v=436",
         "app.js?v=437",
-        "dashboard.js?v=1",
+        "dashboard.js?v=2",
+        "juntas.js?v=3",
         "usuarios.js?v=1",
         "refacciones_orden.js?v=1",
         "gastos.js?v=2",
@@ -11948,7 +11949,6 @@
         "calendario.js?v=1",
         "soporte.js?v=1",
         "kits.js?v=1",
-        "juntas.js?v=2",
         "depurador_tickets.js?v=2",
         "depurador_ordenes.js?v=3",
         "envios.js?v=2",
@@ -11960,30 +11960,35 @@
         "tecnicos_reporte.js?v=303",
         "capacitor-bridge.js?v=1"
       ];
-      var index = 0;
-      function loadNext() {
-        if (index >= scripts.length) {
+      // Descargar todos los scripts en paralelo (HTTP/2) pero ejecutar en estricto orden con async=false
+      var remaining = scripts.length;
+      function onScriptDone() {
+        remaining--;
+        if (remaining <= 0) {
           if (typeof lucide !== 'undefined') lucide.createIcons();
           if (typeof window.actualizarTodosLosBadges === 'function') {
             try { window.actualizarTodosLosBadges(); } catch (eB) { console.warn('[App] Error actualizando badges post-carga:', eB); }
           }
-          return;
+          if (window._pendingJuntaRender && typeof window.poblarFiltrosJuntaSelectores === 'function' && typeof window.renderJuntaRevision === 'function') {
+            window._pendingJuntaRender = false;
+            try {
+              window.poblarFiltrosJuntaSelectores();
+              window.renderJuntaRevision();
+            } catch (eJ) { console.warn('[App] Error renderizando Junta post-carga:', eJ); }
+          }
         }
+      }
+      scripts.forEach(function(src) {
         var s = document.createElement('script');
-        s.src = scripts[index];
-        s.async = false; // ensure preservation of execution order
-        s.onload = function() {
-          index++;
-          loadNext();
-        };
+        s.src = src;
+        s.async = false; // garantiza ejecución estrictamente en orden de inserción con descarga paralela
+        s.onload = onScriptDone;
         s.onerror = function(err) {
-          console.error('[Script Loader] Error al cargar recurso esencial:', scripts[index], err);
-          index++;
-          loadNext();
+          console.error('[Script Loader] Error al cargar recurso esencial:', src, err);
+          onScriptDone();
         };
         document.body.appendChild(s);
-      }
-      loadNext();
+      });
     });
   </script>
   <datalist id="datalist-refacciones-claves"></datalist>

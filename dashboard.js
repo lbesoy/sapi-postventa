@@ -1225,8 +1225,31 @@ function setDashView(tab) {
     activeBtn = btnJunta;
     if(contentJunta) {
       contentJunta.style.display = 'flex';
-      window.poblarFiltrosJuntaSelectores();
-      window.renderJuntaRevision();
+      if (typeof window.poblarFiltrosJuntaSelectores === 'function' && typeof window.renderJuntaRevision === 'function') {
+        window._pendingJuntaRender = false;
+        window.poblarFiltrosJuntaSelectores();
+        window.renderJuntaRevision();
+      } else {
+        window._pendingJuntaRender = true;
+        if (!window._juntaWaitTimer) {
+          let attempts = 0;
+          window._juntaWaitTimer = setInterval(() => {
+            attempts++;
+            if (typeof window.poblarFiltrosJuntaSelectores === 'function' && typeof window.renderJuntaRevision === 'function') {
+              clearInterval(window._juntaWaitTimer);
+              window._juntaWaitTimer = null;
+              if (window._pendingJuntaRender) {
+                window._pendingJuntaRender = false;
+                window.poblarFiltrosJuntaSelectores();
+                window.renderJuntaRevision();
+              }
+            } else if (attempts >= 80) {
+              clearInterval(window._juntaWaitTimer);
+              window._juntaWaitTimer = null;
+            }
+          }, 100);
+        }
+      }
     }
   }
 
