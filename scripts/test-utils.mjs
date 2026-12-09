@@ -5902,6 +5902,230 @@ console.log('Test 89: Blindaje de Carga Temprana de Revisión de Juntas (setDash
   console.log('  ✅ Blindaje de Carga Temprana de Revisión de Juntas (setDashView + Paralelización de Scripts): OK');
 }
 
+console.log('Test 90: Cotizaciones Duales en Tickets (Mano de Obra + Equipos, Multimoneda, Aditamentos, Storage PDF y Paridad)');
+{
+  const rootDir = process.cwd();
+  const sapMod = await import('../src/modules/sap_sync.js');
+  const detMod = await import('../src/modules/tickets_detalle.js');
+
+  // 1. Conversión multimoneda y tipos de cambio configurables
+  const mxnCalc = sapMod.calcularMontoMxnCotizacion(12500, 'MXN', 1);
+  assert.strictEqual(mxnCalc.moneda, 'MXN');
+  assert.strictEqual(mxnCalc.tipoCambio, 1);
+  assert.strictEqual(mxnCalc.montoMxn, 12500);
+
+  const usdCalc = sapMod.calcularMontoMxnCotizacion(100000, 'USD', 19.25);
+  assert.strictEqual(usdCalc.moneda, 'USD');
+  assert.strictEqual(usdCalc.tipoCambio, 19.25);
+  assert.strictEqual(usdCalc.montoMxn, 1925000);
+
+  const eurCalc = sapMod.calcularMontoMxnCotizacion(50000, 'EUR', 21.10);
+  assert.strictEqual(eurCalc.moneda, 'EUR');
+  assert.strictEqual(eurCalc.montoMxn, 1055000);
+
+  const usdFmt = sapMod.formatearMonedaCotizacion(100000, 'USD');
+  const eurFmt = sapMod.formatearMonedaCotizacion(50000, 'EUR');
+  assert.ok(usdFmt.includes('100,000.00') && usdFmt.includes('USD'), 'Debe formatear USD con monto y código USD');
+  assert.ok(eurFmt.includes('50,000.00') && eurFmt.includes('EUR'), 'Debe formatear EUR con monto y código EUR');
+
+  // 2. Resumen multi-tipo y multi-moneda (incluyendo cotizaciones legacy sin tipo ni moneda)
+  const resumen = sapMod.calcularResumenCotizacionesTicket([
+    { sap: 'SAP-LEGACY-1', monto: 8500 }, // legacy sin tipo ni moneda
+    { tipo: 'mano_obra', sap: 'SAP-MO-2', moneda: 'MXN', tipoCambio: 1, montoOriginal: 11500, monto: 11500 },
+    { tipo: 'equipo', sap: 'SAP-EQ-3', moneda: 'USD', tipoCambio: 20, montoOriginal: 150000, monto: 3000000 }
+  ]);
+  assert.strictEqual(resumen.countManoObra, 2, 'Debe contar legacy + mano_obra como 2 de Mano de Obra');
+  assert.strictEqual(resumen.countEquipos, 1, 'Debe contar 1 cotización de Equipo');
+  assert.strictEqual(resumen.totalCount, 3);
+  assert.strictEqual(resumen.totalMxn, 3020000, 'Total MXN debe sumar MXN + USD convertido');
+  assert.strictEqual(resumen.tieneMultimoneda, true, 'Debe detectar multimoneda cuando hay USD/EUR');
+  assert.strictEqual(resumen.desgloseMonedas.MXN, 20000);
+  assert.strictEqual(resumen.desgloseMonedas.USD, 150000);
+
+  // 3. Flujo funcional en JSDOM (Refacciones: Mano de Obra + Equipos con aditamentos + edición + Storage PDF)
+  const { JSDOM } = await import('jsdom');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevLS = globalThis.localStorage;
+  try {
+    const tid = 'TKT-COT-90';
+    const dom = new JSDOM(`<!doctype html><html><body>
+      <div id="quick-linked-cotizaciones-container-${tid}"></div>
+      <button id="quick-cot-tipo-btn-mo-${tid}"></button>
+      <button id="quick-cot-tipo-btn-eq-${tid}"></button>
+      <select id="quick-cot-sap-${tid}">
+        <option value="2026001">2026001</option>
+        <option value="2026002">2026002</option>
+      </select>
+      <div id="quick-cot-equipo-fields-${tid}" style="display:none;">
+        <input id="quick-cot-eq-marca-${tid}" value="" />
+        <input id="quick-cot-eq-modelo-${tid}" value="" />
+        <select id="quick-cot-eq-linea-${tid}"><option value="CON">CON</option><option value="TRI">TRI</option></select>
+        <select id="quick-cot-eq-condicion-${tid}"><option value="Nuevo">Nuevo</option><option value="Seminuevo">Seminuevo</option></select>
+        <input id="quick-cot-eq-anio-${tid}" value="" />
+        <input id="quick-cot-eq-cantidad-${tid}" value="1" />
+        <input id="quick-cot-eq-precio-${tid}" value="" />
+        <input id="quick-cot-eq-adit-desc-${tid}" value="" />
+        <input id="quick-cot-eq-adit-cant-${tid}" value="1" />
+        <input id="quick-cot-eq-adit-monto-${tid}" value="" />
+        <div id="quick-cot-eq-aditamentos-list-${tid}"></div>
+        <input id="quick-cot-eq-entrega-${tid}" value="" />
+        <input id="quick-cot-eq-vigencia-${tid}" value="" />
+        <input id="quick-cot-eq-pago-${tid}" value="" />
+        <input id="quick-cot-eq-garantia-${tid}" value="" />
+        <input id="quick-cot-eq-lugar-${tid}" value="" />
+        <textarea id="quick-cot-eq-notas-${tid}"></textarea>
+      </div>
+      <div id="quick-cot-monto-grid-${tid}">
+        <label id="quick-cot-monto-label-${tid}"></label>
+        <input id="quick-cot-monto-${tid}" value="" />
+        <div id="quick-cot-moneda-wrap-${tid}"><select id="quick-cot-moneda-${tid}"><option value="MXN">MXN</option><option value="USD">USD</option><option value="EUR">EUR</option></select></div>
+        <div id="quick-cot-tc-wrap-${tid}"><input id="quick-cot-tc-${tid}" value="1" disabled /></div>
+      </div>
+      <div id="quick-cot-mxn-preview-${tid}" style="display:none;"></div>
+      <input type="file" id="quick-cot-pdf-${tid}" />
+      <button id="btn-quick-vincular-cotizacion-${tid}"></button>
+      <button id="btn-pasar-cotizacion-${tid}" disabled></button>
+    </body></html>`);
+
+    globalThis.document = dom.window.document;
+    globalThis.window = dom.window;
+    const store = new Map();
+    globalThis.localStorage = {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    };
+    dom.window.mostrarNotificacion = () => {};
+    dom.window.quickEditandoCotizaciones = { [tid]: [] };
+    dom.window.tickets = [{ id: tid, estado: 'Refacciones', cotizacionSAP: '2026001', pdfCotizacion: 'data:application/pdf;base64,JVBERi0xLjQK' }];
+    let uploadedPaths = [];
+    dom.window.uploadBase64ToStorage = async (_b64, _bucket, storagePath) => {
+      uploadedPaths.push(storagePath);
+      return `https://storage.test/evidencias/${storagePath}`;
+    };
+
+    // 3a. Vincular cotización de Mano de Obra / Viáticos (siempre MXN, oculta moneda/TC)
+    dom.window.document.getElementById(`quick-cot-moneda-${tid}`).value = 'USD';
+    sapMod.seleccionarTipoCotizacionForm(false, tid, 'mano_obra');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-moneda-wrap-${tid}`).style.display, 'none', 'Mano de Obra / Viáticos debe ocultar selector de moneda');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-tc-wrap-${tid}`).style.display, 'none', 'Mano de Obra / Viáticos debe ocultar Tipo de Cambio');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-moneda-${tid}`).value, 'MXN', 'Mano de Obra / Viáticos debe forzar moneda MXN');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-equipo-fields-${tid}`).style.display, 'none');
+    dom.window.document.getElementById(`quick-cot-sap-${tid}`).value = '2026001';
+    dom.window.document.getElementById(`quick-cot-monto-${tid}`).value = '15000';
+    await sapMod.vincularNuevaCotizacion(false, tid);
+    assert.strictEqual(dom.window.quickEditandoCotizaciones[tid].length, 1, 'Debe vincular cotización de Mano de Obra');
+    assert.strictEqual(dom.window.quickEditandoCotizaciones[tid][0].tipo, 'mano_obra');
+    assert.strictEqual(dom.window.quickEditandoCotizaciones[tid][0].moneda, 'MXN');
+    assert.strictEqual(dom.window.quickEditandoCotizaciones[tid][0].monto, 15000);
+    assert.ok(dom.window.quickEditandoCotizaciones[tid][0].pdfUrl && dom.window.quickEditandoCotizaciones[tid][0].pdfUrl.includes('cotizaciones/'), 'Debe subir PDF a Storage y guardar pdfUrl');
+
+    // 3b. Cambiar a Equipos, mostrar moneda/TC, calcular total en USD y vincular
+    sapMod.seleccionarTipoCotizacionForm(false, tid, 'equipo');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-moneda-wrap-${tid}`).style.display, '', 'Equipos debe mostrar selector de moneda');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-tc-wrap-${tid}`).style.display, '', 'Equipos debe mostrar Tipo de Cambio');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-equipo-fields-${tid}`).style.display, 'flex');
+    dom.window.document.getElementById(`quick-cot-sap-${tid}`).value = '2026002';
+    dom.window.document.getElementById(`quick-cot-eq-marca-${tid}`).value = 'Putzmeister';
+    dom.window.document.getElementById(`quick-cot-eq-modelo-${tid}`).value = 'BSF 38-5';
+    dom.window.document.getElementById(`quick-cot-eq-linea-${tid}`).value = 'CON';
+    dom.window.document.getElementById(`quick-cot-eq-condicion-${tid}`).value = 'Nuevo';
+    dom.window.document.getElementById(`quick-cot-eq-anio-${tid}`).value = '2026';
+    dom.window.document.getElementById(`quick-cot-eq-cantidad-${tid}`).value = '1';
+    dom.window.document.getElementById(`quick-cot-eq-precio-${tid}`).value = '120000';
+    dom.window.document.getElementById(`quick-cot-eq-entrega-${tid}`).value = '8 semanas';
+    dom.window.document.getElementById(`quick-cot-eq-garantia-${tid}`).value = '12 meses';
+    dom.window.document.getElementById(`quick-cot-eq-adit-desc-${tid}`).value = 'Kit de mangueras DN125';
+    dom.window.document.getElementById(`quick-cot-eq-adit-cant-${tid}`).value = '2';
+    dom.window.document.getElementById(`quick-cot-eq-adit-monto-${tid}`).value = '2500';
+    sapMod.agregarAditamentoCotizacionForm(false, tid);
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-monto-${tid}`).value, '125000.00', 'Debe auto-recalcular 120,000 + 2*2,500 = 125,000');
+
+    dom.window.document.getElementById(`quick-cot-moneda-${tid}`).value = 'USD';
+    sapMod.actualizarMonedaCotizacionForm(false, tid);
+    dom.window.document.getElementById(`quick-cot-tc-${tid}`).value = '20';
+    sapMod.actualizarPreviewMxnCotizacionForm(false, tid);
+    assert.ok(dom.window.document.getElementById(`quick-cot-mxn-preview-${tid}`).innerHTML.includes('2,500,000.00'), 'Debe mostrar preview en MXN (125,000 * 20 = 2,500,000)');
+
+    // Inyectar PDF para la cotización de equipo vía ticket fallback o mock FileReader
+    dom.window.tickets[0].cotizacionSAP = '2026002';
+    await sapMod.vincularNuevaCotizacion(false, tid);
+    assert.strictEqual(dom.window.quickEditandoCotizaciones[tid].length, 2, 'Debe vincular 2da cotización (Equipo) en el mismo ticket');
+    const eqCot = dom.window.quickEditandoCotizaciones[tid][1];
+    assert.strictEqual(eqCot.tipo, 'equipo');
+    assert.strictEqual(eqCot.moneda, 'USD');
+    assert.strictEqual(eqCot.tipoCambio, 20);
+    assert.strictEqual(eqCot.montoOriginal, 125000);
+    assert.strictEqual(eqCot.monto, 2500000);
+    assert.strictEqual(eqCot.equipoData.marca, 'Putzmeister');
+    assert.strictEqual(eqCot.equipoData.modelo, 'BSF 38-5');
+    assert.strictEqual(eqCot.equipoData.aditamentos.length, 1);
+
+    const containerText = dom.window.document.getElementById(`quick-linked-cotizaciones-container-${tid}`).textContent;
+    assert.ok(containerText.includes('Putzmeister BSF 38-5'), 'La tarjeta vinculada debe mostrar Marca y Modelo del equipo');
+    assert.ok(containerText.includes('Kit de mangueras DN125'), 'La tarjeta vinculada debe mostrar aditamentos');
+    assert.ok(containerText.includes('8 semanas'), 'La tarjeta vinculada debe mostrar condiciones comerciales');
+    assert.ok(containerText.includes('2,515,000.00'), 'El resumen debe mostrar total MXN combinado (15,000 + 2,500,000)');
+
+    // 3c. Edición de cotización vinculada
+    sapMod.editarLinkedCotizacion(false, tid, 1);
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-eq-marca-${tid}`).value, 'Putzmeister', 'editarLinkedCotizacion debe recargar marca en formulario');
+    assert.strictEqual(dom.window.document.getElementById(`quick-cot-moneda-${tid}`).value, 'USD', 'editarLinkedCotizacion debe recargar moneda');
+
+    // 3d. Render en estado Cotización con controles por cotización
+    dom.window.formatearMonedaCotizacion = sapMod.formatearMonedaCotizacion;
+    dom.window.calcularResumenCotizacionesTicket = sapMod.calcularResumenCotizacionesTicket;
+    const htmlDetalle = detMod.renderCotizacionesVinculadasDetalleHtml({
+      id: tid,
+      cotizacionesAdicionales: dom.window.quickEditandoCotizaciones[tid]
+    }, true);
+    assert.ok(htmlDetalle.includes('Mano de Obra / Viáticos') && htmlDetalle.includes('Equipo / Maquinaria'), 'Detalle en Cotización debe diferenciar ambos tipos');
+    assert.ok(htmlDetalle.includes('actualizarEstatusCotizacionVinculada'), 'Detalle en Cotización debe permitir estatus y Pedido SAP por cotización');
+    assert.ok(htmlDetalle.includes('viewLinkedCotizacionPdf') && htmlDetalle.includes('downloadLinkedCotizacionPdf'), 'Detalle debe incluir botones Ver y Descargar PDF individuales');
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.localStorage = prevLS;
+  }
+
+  // 4. Paridad root vs src/modules y HTML compilado + supabaseSync.js
+  const sapRoot = fs.readFileSync(path.join(rootDir, 'sap_sync.js'), 'utf8');
+  const sapModSrc = fs.readFileSync(path.join(rootDir, 'src/modules/sap_sync.js'), 'utf8');
+  const detRoot = fs.readFileSync(path.join(rootDir, 'tickets_detalle.js'), 'utf8');
+  const detModSrc = fs.readFileSync(path.join(rootDir, 'src/modules/tickets_detalle.js'), 'utf8');
+  const formRoot = fs.readFileSync(path.join(rootDir, 'tickets_form.js'), 'utf8');
+  const formModSrc = fs.readFileSync(path.join(rootDir, 'src/modules/tickets_form.js'), 'utf8');
+  const supaSrc = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+  const indexHtml = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+
+  for (const [label, src] of [['root', sapRoot], ['src/modules', sapModSrc]]) {
+    assert.ok(src.includes('function calcularResumenCotizacionesTicket'), `${label} sap_sync.js debe definir calcularResumenCotizacionesTicket`);
+    assert.ok(src.includes('function seleccionarTipoCotizacionForm'), `${label} sap_sync.js debe definir seleccionarTipoCotizacionForm`);
+    assert.ok(src.includes('function agregarAditamentoCotizacionForm'), `${label} sap_sync.js debe definir agregarAditamentoCotizacionForm`);
+    assert.ok(src.includes('function editarLinkedCotizacion'), `${label} sap_sync.js debe definir editarLinkedCotizacion`);
+  }
+  for (const [label, src] of [['root', detRoot], ['src/modules', detModSrc]]) {
+    assert.ok(src.includes('quick-cot-tipo-btn-eq-') && !src.includes('quick-cot-equipo-fields-'), `${label} tickets_detalle.js debe incluir selector dual sin recuadro azul de especificación de equipo`);
+    assert.ok(src.includes('function renderCotizacionesVinculadasDetalleHtml'), `${label} tickets_detalle.js debe definir renderCotizacionesVinculadasDetalleHtml`);
+    assert.ok(src.includes('function actualizarEstatusCotizacionVinculada'), `${label} tickets_detalle.js debe definir actualizarEstatusCotizacionVinculada`);
+  }
+  for (const [label, src] of [['root', formRoot], ['src/modules', formModSrc]]) {
+    assert.ok(src.includes('calcularResumenCotizacionesTicket(window.editandoCotizaciones)'), `${label} tickets_form.js debe calcular total multimoneda al guardar ticket`);
+  }
+  assert.ok(supaSrc.includes('async function syncTicketCotizacionesPdfs'), 'supabaseSync.js debe subir PDFs individuales de cotizaciones a Storage');
+  assert.ok(supaSrc.includes('|| !!c.pdfUrl || !!c.tienePdf'), 'ticketToRow debe conservar tienePdf cuando existe pdfUrl');
+  assert.ok(supaSrc.includes('tieneCotEquipos:') && supaSrc.includes('totalCotEquiposMxn:'), 'rowToTicket debe mapear métricas resumen de Mano de Obra y Equipos');
+  assert.ok(indexHtml.includes('id="t-cot-tipo-btn-eq"') && indexHtml.includes('id="t-cot-moneda"') && !indexHtml.includes('id="t-cot-equipo-fields"'), 'index.html compilado debe incluir selector dual y moneda sin recuadro azul de especificación');
+
+  const mig54 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0054_add_ticket_cotizaciones.sql'), 'utf8');
+  assert.ok(mig54.includes('CREATE TABLE IF NOT EXISTS public.ticket_cotizaciones'), 'Migración 0054 debe crear tabla relacional public.ticket_cotizaciones');
+  assert.ok(mig54.includes('trg_before_sync_ticket_cotizaciones_summary') && mig54.includes('trg_after_sync_ticket_cotizaciones'), 'Migración 0054 debe definir triggers BEFORE y AFTER');
+  assert.ok(mig54.includes('ENABLE ROW LEVEL SECURITY'), 'Migración 0054 debe habilitar RLS en ticket_cotizaciones');
+
+  console.log('  ✅ Cotizaciones Duales en Tickets (Mano de Obra + Equipos, Multimoneda, Aditamentos, Storage PDF y Paridad): OK');
+}
+
 console.log('\n🎉 ¡TODAS LAS PRUEBAS DE MÓDULOS PASARON CON ÉXITO (100%)!\n');
 process.exit(0);
 

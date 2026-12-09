@@ -1322,42 +1322,539 @@ if (typeof window !== 'undefined') {
   })();
 }
 
+const COT_TIPOS_CAMBIO_DEFAULT = { MXN: 1, USD: 18.50, EUR: 20.20 };
+
+function _getGlobalRef() {
+  if (typeof window !== 'undefined') return window;
+  if (typeof globalThis !== 'undefined') return globalThis;
+  return {};
+}
+
+function _escCotHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function obtenerTiposCambioCotizacion() {
+  const base = { ...COT_TIPOS_CAMBIO_DEFAULT };
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const raw = localStorage.getItem('eurorep_cot_tipos_cambio');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && Number(parsed.USD) > 0) base.USD = Number(parsed.USD);
+        if (parsed && Number(parsed.EUR) > 0) base.EUR = Number(parsed.EUR);
+      }
+    }
+  } catch (e) {}
+  base.MXN = 1;
+  return base;
+}
+
+function guardarTipoCambioCotizacion(moneda, tc) {
+  const cur = String(moneda || 'MXN').toUpperCase();
+  const rate = Number(tc);
+  if ((cur !== 'USD' && cur !== 'EUR') || !(rate > 0)) return obtenerTiposCambioCotizacion();
+  const current = obtenerTiposCambioCotizacion();
+  current[cur] = Math.round(rate * 10000) / 10000;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem('eurorep_cot_tipos_cambio', JSON.stringify(current));
+    }
+  } catch (e) {}
+  return current;
+}
+
+function calcularMontoMxnCotizacion(montoOriginal, moneda = 'MXN', tipoCambio = null) {
+  const cur = ['MXN', 'USD', 'EUR'].includes(String(moneda || 'MXN').toUpperCase())
+    ? String(moneda || 'MXN').toUpperCase()
+    : 'MXN';
+  const rates = obtenerTiposCambioCotizacion();
+  const tc = cur === 'MXN' ? 1 : (Number(tipoCambio) > 0 ? Number(tipoCambio) : (rates[cur] || 1));
+  const orig = Math.max(0, Number(montoOriginal) || 0);
+  const montoMxn = Math.round(orig * tc * 100) / 100;
+  return { moneda: cur, tipoCambio: tc, montoOriginal: Math.round(orig * 100) / 100, montoMxn };
+}
+
+function formatearMonedaCotizacion(val, moneda = 'MXN') {
+  const cur = ['MXN', 'USD', 'EUR'].includes(String(moneda || 'MXN').toUpperCase())
+    ? String(moneda || 'MXN').toUpperCase()
+    : 'MXN';
+  const num = Number(val) || 0;
+  try {
+    const formatted = new Intl.NumberFormat('es-MX', { style: 'currency', currency: cur }).format(num);
+    return `${formatted} ${cur}`;
+  } catch (e) {
+    return `$${num.toFixed(2)} ${cur}`;
+  }
+}
+
+function calcularResumenCotizacionesTicket(list) {
+  const arr = Array.isArray(list) ? list : [];
+  const desgloseMonedas = { MXN: 0, USD: 0, EUR: 0 };
+  let totalMxn = 0;
+  let countManoObra = 0;
+  let countEquipos = 0;
+
+  arr.forEach(c => {
+    if (!c) return;
+    const tipo = c.tipo === 'equipo' ? 'equipo' : 'mano_obra';
+    if (tipo === 'equipo') countEquipos++;
+    else countManoObra++;
+
+    const cur = ['MXN', 'USD', 'EUR'].includes(String(c.moneda || 'MXN').toUpperCase())
+      ? String(c.moneda || 'MXN').toUpperCase()
+      : 'MXN';
+    const orig = (c.montoOriginal !== undefined && c.montoOriginal !== null) ? (Number(c.montoOriginal) || 0) : (Number(c.monto) || 0);
+    const tc = cur === 'MXN' ? 1 : (Number(c.tipoCambio) > 0 ? Number(c.tipoCambio) : (obtenerTiposCambioCotizacion()[cur] || 1));
+    const mxn = (c.monto !== undefined && c.monto !== null && (cur === 'MXN' || c.montoOriginal !== undefined))
+      ? (Number(c.monto) || 0)
+      : Math.round(orig * tc * 100) / 100;
+
+    desgloseMonedas[cur] = Math.round((desgloseMonedas[cur] + orig) * 100) / 100;
+    totalMxn = Math.round((totalMxn + mxn) * 100) / 100;
+  });
+
+  const tieneMultimoneda = desgloseMonedas.USD > 0 || desgloseMonedas.EUR > 0;
+  return {
+    totalMxn,
+    countManoObra,
+    countEquipos,
+    totalCount: arr.length,
+    desgloseMonedas,
+    tieneMultimoneda
+  };
+}
+
+function _getCotFormKeys(isModal, ticketId) {
+  const key = isModal ? 'modal' : `quick_${ticketId}`;
+  const pfx = isModal ? 't-cot' : 'quick-cot';
+  const sfx = isModal ? '' : `-${ticketId}`;
+  return { key, pfx, sfx };
+}
+
+function _getCotFormState(isModal, ticketId) {
+  const g = _getGlobalRef();
+  if (!g._cotFormState) g._cotFormState = {};
+  const { key } = _getCotFormKeys(isModal, ticketId);
+  if (!g._cotFormState[key]) {
+    g._cotFormState[key] = { tipo: 'mano_obra', aditamentos: [], editingIndex: -1 };
+  }
+  return g._cotFormState[key];
+}
+
+function seleccionarTipoCotizacionForm(isModal = true, ticketId = null, tipo = 'mano_obra') {
+  const state = _getCotFormState(isModal, ticketId);
+  const normalized = tipo === 'equipo' ? 'equipo' : 'mano_obra';
+  state.tipo = normalized;
+  if (typeof document === 'undefined') return;
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+
+  const btnMo = document.getElementById(`${pfx}-tipo-btn-mo${sfx}`);
+  const btnEq = document.getElementById(`${pfx}-tipo-btn-eq${sfx}`);
+  const eqFields = document.getElementById(`${pfx}-equipo-fields${sfx}`);
+  const btnVincular = document.getElementById(isModal ? 'btn-modal-vincular-cotizacion' : `btn-quick-vincular-cotizacion-${ticketId}`);
+  const isEq = normalized === 'equipo';
+
+  if (btnMo) {
+    btnMo.style.background = !isEq ? 'var(--accent)' : 'var(--bg-card)';
+    btnMo.style.color = !isEq ? '#ffffff' : 'var(--text-secondary)';
+    btnMo.style.borderColor = !isEq ? 'var(--accent)' : 'var(--border)';
+    btnMo.style.fontWeight = !isEq ? '700' : '600';
+  }
+  if (btnEq) {
+    btnEq.style.background = isEq ? '#0ea5e9' : 'var(--bg-card)';
+    btnEq.style.color = isEq ? '#ffffff' : 'var(--text-secondary)';
+    btnEq.style.borderColor = isEq ? '#0ea5e9' : 'var(--border)';
+    btnEq.style.fontWeight = isEq ? '700' : '600';
+  }
+  if (eqFields) {
+    eqFields.style.display = isEq ? 'flex' : 'none';
+  }
+  const montoGrid = document.getElementById(`${pfx}-monto-grid${sfx}`);
+  const montoLabel = document.getElementById(`${pfx}-monto-label${sfx}`);
+  const monedaWrap = document.getElementById(`${pfx}-moneda-wrap${sfx}`);
+  const tcWrap = document.getElementById(`${pfx}-tc-wrap${sfx}`);
+  const monedaEl = document.getElementById(`${pfx}-moneda${sfx}`);
+  if (montoGrid) {
+    montoGrid.style.gridTemplateColumns = isEq ? '1.5fr 0.85fr 0.85fr' : '1fr';
+  }
+  if (montoLabel) {
+    montoLabel.textContent = isEq ? 'Monto de Cotización *' : 'Monto de Cotización (MXN $) *';
+  }
+  if (monedaWrap) {
+    monedaWrap.style.display = isEq ? '' : 'none';
+  }
+  if (tcWrap) {
+    tcWrap.style.display = isEq ? '' : 'none';
+  }
+  if (!isEq && monedaEl) {
+    monedaEl.value = 'MXN';
+    actualizarMonedaCotizacionForm(isModal, ticketId);
+  }
+  if (btnVincular) {
+    const editPrefix = state.editingIndex >= 0 ? 'Guardar Cambios en Cotización' : (isEq ? 'Vincular Cotización de Equipo' : 'Vincular Cotización de Mano de Obra / Viáticos');
+    btnVincular.innerHTML = `<i data-lucide="${state.editingIndex >= 0 ? 'save' : 'plus-circle'}" style="width:14px; height:14px;"></i> ${editPrefix}`;
+  }
+  renderAditamentosCotizacionForm(isModal, ticketId);
+  actualizarPreviewMxnCotizacionForm(isModal, ticketId);
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function actualizarMonedaCotizacionForm(isModal = true, ticketId = null) {
+  if (typeof document === 'undefined') return;
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+  const monedaEl = document.getElementById(`${pfx}-moneda${sfx}`);
+  const tcEl = document.getElementById(`${pfx}-tc${sfx}`);
+  const tcWrap = document.getElementById(`${pfx}-tc-wrap${sfx}`);
+  if (!monedaEl) return;
+
+  const cur = String(monedaEl.value || 'MXN').toUpperCase();
+  const rates = obtenerTiposCambioCotizacion();
+  if (tcEl) {
+    if (cur === 'MXN') {
+      tcEl.value = '1';
+      tcEl.disabled = true;
+      if (tcWrap) tcWrap.style.opacity = '0.6';
+    } else {
+      tcEl.disabled = false;
+      if (tcWrap) tcWrap.style.opacity = '1';
+      if (!tcEl.value || Number(tcEl.value) === 1 || tcEl.dataset.lastCurrency !== cur) {
+        tcEl.value = String(rates[cur] || (cur === 'EUR' ? 20.20 : 18.50));
+      }
+    }
+    tcEl.dataset.lastCurrency = cur;
+  }
+  actualizarPreviewMxnCotizacionForm(isModal, ticketId);
+}
+
+function actualizarPreviewMxnCotizacionForm(isModal = true, ticketId = null) {
+  if (typeof document === 'undefined') return;
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+  const montoInputId = isModal ? 't-cotizacion-monto' : `quick-cot-monto-${ticketId}`;
+  const monedaEl = document.getElementById(`${pfx}-moneda${sfx}`);
+  const tcEl = document.getElementById(`${pfx}-tc${sfx}`);
+  const previewEl = document.getElementById(`${pfx}-mxn-preview${sfx}`);
+  const montoEl = document.getElementById(montoInputId);
+
+  const cur = monedaEl ? String(monedaEl.value || 'MXN').toUpperCase() : 'MXN';
+  const tcVal = tcEl ? parseFloat(tcEl.value) : 1;
+  const origVal = montoEl ? (parseFloat(montoEl.value) || 0) : 0;
+
+  if ((cur === 'USD' || cur === 'EUR') && tcVal > 0) {
+    guardarTipoCambioCotizacion(cur, tcVal);
+  }
+
+  if (previewEl) {
+    if (cur !== 'MXN' && origVal > 0) {
+      const calc = calcularMontoMxnCotizacion(origVal, cur, tcVal);
+      previewEl.style.display = 'inline-flex';
+      previewEl.innerHTML = `Equivalente: <strong style="margin-left:4px;">${formatearMonedaCotizacion(calc.montoMxn, 'MXN')}</strong> <span style="opacity:0.8; margin-left:4px;">(TC $${calc.tipoCambio})</span>`;
+    } else {
+      previewEl.style.display = 'none';
+      previewEl.innerHTML = '';
+    }
+  }
+}
+
+function recalcularMontoEquipoCotizacionForm(isModal = true, ticketId = null) {
+  if (typeof document === 'undefined') return;
+  const state = _getCotFormState(isModal, ticketId);
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+  const cantEl = document.getElementById(`${pfx}-eq-cantidad${sfx}`);
+  const precioEl = document.getElementById(`${pfx}-eq-precio${sfx}`);
+  const montoInputId = isModal ? 't-cotizacion-monto' : `quick-cot-monto-${ticketId}`;
+  const montoEl = document.getElementById(montoInputId);
+
+  const cant = Math.max(1, parseFloat(cantEl?.value) || 1);
+  const precio = Math.max(0, parseFloat(precioEl?.value) || 0);
+  const sumAdit = (state.aditamentos || []).reduce((acc, a) => acc + ((Number(a.cantidad) || 1) * (Number(a.monto) || 0)), 0);
+  const total = Math.round((cant * precio + sumAdit) * 100) / 100;
+
+  if (montoEl && total > 0) {
+    montoEl.value = total.toFixed(2);
+  }
+  actualizarPreviewMxnCotizacionForm(isModal, ticketId);
+}
+
+function renderAditamentosCotizacionForm(isModal = true, ticketId = null) {
+  if (typeof document === 'undefined') return;
+  const state = _getCotFormState(isModal, ticketId);
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+  const listEl = document.getElementById(`${pfx}-eq-aditamentos-list${sfx}`);
+  if (!listEl) return;
+
+  const adits = Array.isArray(state.aditamentos) ? state.aditamentos : [];
+  const monedaEl = document.getElementById(`${pfx}-moneda${sfx}`);
+  const cur = monedaEl ? String(monedaEl.value || 'MXN').toUpperCase() : 'MXN';
+
+  if (adits.length === 0) {
+    listEl.innerHTML = `<div style="font-size:0.74rem; color:var(--text-muted); font-style:italic; padding:0.25rem 0;">Sin aditamentos, accesorios o kits agregados.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = adits.map((a, idx) => `
+    <div style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem; background:var(--bg-card); border:1px solid var(--border); border-radius:5px; padding:0.35rem 0.55rem; font-size:0.76rem;">
+      <div style="flex:1; min-width:0;">
+        <span style="font-weight:700; color:#0ea5e9;">${a.cantidad || 1}x</span>
+        <span style="color:var(--text-primary); margin-left:4px;">${_escCotHtml(a.descripcion)}</span>
+        <span style="color:var(--text-muted); margin-left:6px; font-size:0.72rem;">${Number(a.monto) > 0 ? formatearMonedaCotizacion((Number(a.cantidad) || 1) * Number(a.monto), cur) : '(Incluido)'}</span>
+      </div>
+      <button type="button" onclick="window.eliminarAditamentoCotizacionForm(${isModal}, '${ticketId || ''}', ${idx})" style="background:none; border:none; color:#ef4444; cursor:pointer; padding:2px; display:inline-flex;" title="Quitar aditamento">
+        <i data-lucide="x" style="width:13px; height:13px;"></i>
+      </button>
+    </div>
+  `).join('');
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function agregarAditamentoCotizacionForm(isModal = true, ticketId = null) {
+  if (typeof document === 'undefined') return;
+  const state = _getCotFormState(isModal, ticketId);
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+  const descEl = document.getElementById(`${pfx}-eq-adit-desc${sfx}`);
+  const cantEl = document.getElementById(`${pfx}-eq-adit-cant${sfx}`);
+  const montoEl = document.getElementById(`${pfx}-eq-adit-monto${sfx}`);
+
+  const desc = (descEl?.value || '').trim();
+  if (!desc) {
+    _notify('Escribe la descripción del aditamento, accesorio o kit.', 'warning');
+    return;
+  }
+  const cant = Math.max(1, parseInt(cantEl?.value, 10) || 1);
+  const monto = Math.max(0, parseFloat(montoEl?.value) || 0);
+
+  if (!Array.isArray(state.aditamentos)) state.aditamentos = [];
+  state.aditamentos.push({ descripcion: desc, cantidad: cant, monto });
+
+  if (descEl) descEl.value = '';
+  if (cantEl) cantEl.value = '1';
+  if (montoEl) montoEl.value = '';
+
+  renderAditamentosCotizacionForm(isModal, ticketId);
+  recalcularMontoEquipoCotizacionForm(isModal, ticketId);
+}
+
+function eliminarAditamentoCotizacionForm(isModal = true, ticketId = null, idx = 0) {
+  const state = _getCotFormState(isModal, ticketId);
+  if (!Array.isArray(state.aditamentos)) return;
+  state.aditamentos.splice(idx, 1);
+  renderAditamentosCotizacionForm(isModal, ticketId);
+  recalcularMontoEquipoCotizacionForm(isModal, ticketId);
+}
+
+function _resetCotizacionEquipoFormFields(isModal, ticketId) {
+  const state = _getCotFormState(isModal, ticketId);
+  state.aditamentos = [];
+  state.editingIndex = -1;
+  if (typeof document === 'undefined') return;
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+
+  const idsToClear = [
+    `${pfx}-eq-marca${sfx}`, `${pfx}-eq-modelo${sfx}`, `${pfx}-eq-anio${sfx}`,
+    `${pfx}-eq-precio${sfx}`, `${pfx}-eq-entrega${sfx}`, `${pfx}-eq-vigencia${sfx}`,
+    `${pfx}-eq-pago${sfx}`, `${pfx}-eq-garantia${sfx}`, `${pfx}-eq-lugar${sfx}`,
+    `${pfx}-eq-notas${sfx}`, `${pfx}-eq-adit-desc${sfx}`, `${pfx}-eq-adit-monto${sfx}`
+  ];
+  idsToClear.forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.value = '';
+  });
+  const cantEl = document.getElementById(`${pfx}-eq-cantidad${sfx}`);
+  if (cantEl) cantEl.value = '1';
+  const aditCantEl = document.getElementById(`${pfx}-eq-adit-cant${sfx}`);
+  if (aditCantEl) aditCantEl.value = '1';
+  const condEl = document.getElementById(`${pfx}-eq-condicion${sfx}`);
+  if (condEl) condEl.value = 'Nuevo';
+  const linEl = document.getElementById(`${pfx}-eq-linea${sfx}`);
+  if (linEl) linEl.value = 'CON';
+  const monEl = document.getElementById(`${pfx}-moneda${sfx}`);
+  if (monEl) monEl.value = 'MXN';
+  actualizarMonedaCotizacionForm(isModal, ticketId);
+  renderAditamentosCotizacionForm(isModal, ticketId);
+  seleccionarTipoCotizacionForm(isModal, ticketId, state.tipo);
+}
+
+function editarLinkedCotizacion(isModal = true, ticketId = null, index = 0) {
+  if (typeof document === 'undefined') return;
+  const g = _getGlobalRef();
+  const list = isModal ? (g.editandoCotizaciones || []) : (g.quickEditandoCotizaciones ? g.quickEditandoCotizaciones[ticketId] : []);
+  if (!Array.isArray(list) || !list[index]) return;
+
+  const c = list[index];
+  const state = _getCotFormState(isModal, ticketId);
+  state.editingIndex = index;
+  const tipo = c.tipo === 'equipo' ? 'equipo' : 'mano_obra';
+  state.aditamentos = (tipo === 'equipo' && c.equipoData && Array.isArray(c.equipoData.aditamentos))
+    ? JSON.parse(JSON.stringify(c.equipoData.aditamentos))
+    : [];
+
+  seleccionarTipoCotizacionForm(isModal, ticketId, tipo);
+
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+  const sapEl = document.getElementById(isModal ? 't-cotizacion-sap' : `quick-cot-sap-${ticketId}`);
+  if (sapEl && c.sap) {
+    if (!Array.from(sapEl.options || []).some(o => o.value === c.sap)) {
+      const opt = document.createElement('option');
+      opt.value = c.sap;
+      opt.textContent = c.sap;
+      sapEl.appendChild(opt);
+    }
+    sapEl.value = c.sap;
+  }
+
+  const monEl = document.getElementById(`${pfx}-moneda${sfx}`);
+  const tcEl = document.getElementById(`${pfx}-tc${sfx}`);
+  const cur = c.moneda || 'MXN';
+  if (monEl) monEl.value = cur;
+  actualizarMonedaCotizacionForm(isModal, ticketId);
+  if (tcEl && cur !== 'MXN' && Number(c.tipoCambio) > 0) {
+    tcEl.value = String(c.tipoCambio);
+  }
+
+  const montoEl = document.getElementById(isModal ? 't-cotizacion-monto' : `quick-cot-monto-${ticketId}`);
+  if (montoEl) {
+    montoEl.value = String((c.montoOriginal !== undefined && c.montoOriginal !== null) ? c.montoOriginal : (c.monto || ''));
+  }
+
+  if (tipo === 'equipo' && c.equipoData) {
+    const eq = c.equipoData;
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v != null ? String(v) : ''; };
+    setVal(`${pfx}-eq-marca${sfx}`, eq.marca || '');
+    setVal(`${pfx}-eq-modelo${sfx}`, eq.modelo || '');
+    setVal(`${pfx}-eq-linea${sfx}`, eq.linea || 'CON');
+    setVal(`${pfx}-eq-condicion${sfx}`, eq.condicion || 'Nuevo');
+    setVal(`${pfx}-eq-anio${sfx}`, eq.anio || '');
+    setVal(`${pfx}-eq-cantidad${sfx}`, eq.cantidad || 1);
+    setVal(`${pfx}-eq-precio${sfx}`, eq.precioUnitario || '');
+    setVal(`${pfx}-eq-entrega${sfx}`, eq.tiempoEntrega || '');
+    setVal(`${pfx}-eq-vigencia${sfx}`, eq.vigencia || '');
+    setVal(`${pfx}-eq-pago${sfx}`, eq.formaPago || '');
+    setVal(`${pfx}-eq-garantia${sfx}`, eq.garantia || '');
+    setVal(`${pfx}-eq-lugar${sfx}`, eq.lugarEntrega || '');
+    setVal(`${pfx}-eq-notas${sfx}`, eq.notas || '');
+  }
+
+  renderAditamentosCotizacionForm(isModal, ticketId);
+  actualizarPreviewMxnCotizacionForm(isModal, ticketId);
+  _notify(`Editando cotización ${c.sap || '#' + (index + 1)}. Modifica los campos y haz clic en Guardar Cambios.`, 'info');
+}
+
 function renderLinkedCotizaciones(isModal = true, ticketId = null) {
   if (typeof document === 'undefined') return;
   const containerId = isModal ? 'linked-cotizaciones-container' : `quick-linked-cotizaciones-container-${ticketId}`;
   const container = document.getElementById(containerId);
   if (!container) return;
 
-  const list = isModal ? (typeof window !== 'undefined' ? window.editandoCotizaciones : []) : (typeof window !== 'undefined' && window.quickEditandoCotizaciones ? window.quickEditandoCotizaciones[ticketId] : []);
+  const g = _getGlobalRef();
+  const list = isModal ? (g.editandoCotizaciones || []) : (g.quickEditandoCotizaciones ? g.quickEditandoCotizaciones[ticketId] : []);
   if (!Array.isArray(list)) return;
 
   if (list.length === 0) {
     container.innerHTML = `
       <div style="text-align:center; color:var(--text-muted); padding:1rem; border:1px dashed var(--border); border-radius:6px; font-size:0.8rem; font-style:italic; width:100%;">
-        No hay cotizaciones vinculadas aún.
+        No hay cotizaciones vinculadas aún. Selecciona el tipo (Mano de Obra o Equipos) y vincula una o más cotizaciones.
       </div>
     `;
     togglePasarCotizacionBtn(isModal, ticketId, false);
     return;
   }
 
-  let html = '<div style="display:flex; flex-direction:column; gap:0.5rem; margin-bottom:0.75rem; width:100%;">';
-  list.forEach((c, idx) => {
-    const formatMonto = new Intl.NumberFormat('es-MX', { style: 'currency', currency: 'MXN' }).format(c.monto || 0);
-    html += `
-      <div style="display:flex; align-items:center; justify-content:space-between; background:var(--bg-card); border:1px solid var(--border); border-radius:6px; padding:0.5rem 0.75rem; width:100%;">
-        <div style="display:flex; flex-direction:column; gap:2px;">
-          <div style="font-size:0.8rem; font-weight:700; color:var(--text-primary); font-family:monospace;">
-            ${c.sap}
-          </div>
-          <div style="font-size:0.74rem; color:var(--text-secondary);">
-            Monto: <span style="font-weight:600; color:var(--text-primary);">${formatMonto}</span>
-            ${c.pdf ? ` &bull; <span style="color:#10b981; font-weight:600;"><i data-lucide="check" style="width:12px; height:12px; display:inline-block; vertical-align:middle;"></i> PDF</span>` : ''}
-          </div>
+  const resumen = calcularResumenCotizacionesTicket(list);
+  const desgloseParts = [];
+  if (resumen.desgloseMonedas.MXN > 0) desgloseParts.push(formatearMonedaCotizacion(resumen.desgloseMonedas.MXN, 'MXN'));
+  if (resumen.desgloseMonedas.USD > 0) desgloseParts.push(formatearMonedaCotizacion(resumen.desgloseMonedas.USD, 'USD'));
+  if (resumen.desgloseMonedas.EUR > 0) desgloseParts.push(formatearMonedaCotizacion(resumen.desgloseMonedas.EUR, 'EUR'));
+
+  let html = `
+    <div style="display:flex; flex-direction:column; gap:0.55rem; margin-bottom:0.75rem; width:100%;">
+      <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0.4rem; background:linear-gradient(135deg, rgba(232,130,12,0.08) 0%, rgba(14,165,233,0.06) 100%); border:1px solid var(--border); border-radius:7px; padding:0.5rem 0.75rem;">
+        <div style="display:flex; align-items:center; gap:0.45rem; flex-wrap:wrap; font-size:0.75rem;">
+          <strong style="color:var(--text-primary);">${resumen.totalCount} cotización${resumen.totalCount === 1 ? '' : 'es'}</strong>
+          ${resumen.countManoObra > 0 ? `<span style="background:rgba(232,130,12,0.12); color:var(--accent); border:1px solid rgba(232,130,12,0.28); padding:1px 6px; border-radius:99px; font-weight:700; font-size:0.68rem;">🔧 ${resumen.countManoObra} Mano de Obra</span>` : ''}
+          ${resumen.countEquipos > 0 ? `<span style="background:rgba(14,165,233,0.12); color:#0284c7; border:1px solid rgba(14,165,233,0.28); padding:1px 6px; border-radius:99px; font-weight:700; font-size:0.68rem;">🚜 ${resumen.countEquipos} Equipo${resumen.countEquipos === 1 ? '' : 's'}</span>` : ''}
         </div>
-        <div style="display:flex; gap:0.25rem;">
-          ${c.pdf ? `<button type="button" onclick="window.viewLinkedCotizacionPdf(${isModal}, '${ticketId}', ${idx})" class="btn-icon" style="background:rgba(16,185,129,0.1); color:#10b981; border:1px solid rgba(16,185,129,0.2); border-radius:4px; padding:0.3rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;" title="Ver PDF"><i data-lucide="eye" style="width:14px; height:14px;"></i></button>` : ''}
-          <button type="button" onclick="window.deleteLinkedCotizacion(${isModal}, '${ticketId}', ${idx})" class="btn-icon" style="background:rgba(239,68,68,0.1); color:#ef4444; border:1px solid rgba(239,68,68,0.2); border-radius:4px; padding:0.3rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;" title="Eliminar Cotización"><i data-lucide="trash-2" style="width:14px; height:14px;"></i></button>
+        <div style="text-align:right;">
+          <div style="font-size:0.82rem; font-weight:800; color:var(--accent);">Total: ${formatearMonedaCotizacion(resumen.totalMxn, 'MXN')}</div>
+          ${resumen.tieneMultimoneda ? `<div style="font-size:0.68rem; color:var(--text-muted);">${desgloseParts.join(' · ')}</div>` : ''}
+        </div>
+      </div>
+  `;
+
+  list.forEach((c, idx) => {
+    const isEquipo = c.tipo === 'equipo';
+    const cur = c.moneda || 'MXN';
+    const orig = (c.montoOriginal !== undefined && c.montoOriginal !== null) ? Number(c.montoOriginal) : (Number(c.monto) || 0);
+    const tc = cur === 'MXN' ? 1 : (Number(c.tipoCambio) || obtenerTiposCambioCotizacion()[cur] || 1);
+    const mxnVal = (c.monto !== undefined && c.monto !== null && (cur === 'MXN' || c.montoOriginal !== undefined))
+      ? Number(c.monto)
+      : calcularMontoMxnCotizacion(orig, cur, tc).montoMxn;
+    const hasPdf = Boolean(c.pdf || c.pdfUrl || c.tienePdf);
+    const eq = isEquipo ? (c.equipoData || {}) : null;
+    const adits = (eq && Array.isArray(eq.aditamentos)) ? eq.aditamentos : [];
+
+    const badgeTipo = isEquipo
+      ? `<span style="font-size:0.66rem; font-weight:700; padding:1px 6px; border-radius:4px; background:rgba(14,165,233,0.12); color:#0284c7; border:1px solid rgba(14,165,233,0.3);">🚜 Equipo</span>`
+      : `<span style="font-size:0.66rem; font-weight:700; padding:1px 6px; border-radius:4px; background:rgba(232,130,12,0.12); color:var(--accent); border:1px solid rgba(232,130,12,0.3);">🔧 Mano de Obra</span>`;
+
+    const badgeMoneda = `<span style="font-size:0.64rem; font-weight:700; padding:1px 5px; border-radius:4px; background:var(--bg-hover); color:var(--text-secondary); border:1px solid var(--border);">${_escCotHtml(cur)}</span>`;
+
+    let eqSummaryHtml = '';
+    if (isEquipo && eq) {
+      const specs = [
+        eq.marca ? `<strong>${_escCotHtml(eq.marca)}</strong>` : '',
+        eq.modelo ? _escCotHtml(eq.modelo) : '',
+        eq.anio ? `(${_escCotHtml(eq.anio)})` : '',
+        eq.condicion ? `· ${_escCotHtml(eq.condicion)}` : '',
+        eq.linea ? `· ${_escCotHtml(eq.linea)}` : '',
+        eq.cantidad ? `· Cant: <strong>${eq.cantidad}</strong>` : ''
+      ].filter(Boolean).join(' ');
+
+      const conds = [
+        eq.tiempoEntrega ? `Entrega: ${_escCotHtml(eq.tiempoEntrega)}` : '',
+        eq.vigencia ? `Vigencia: ${_escCotHtml(eq.vigencia)}` : '',
+        eq.formaPago ? `Pago: ${_escCotHtml(eq.formaPago)}` : '',
+        eq.garantia ? `Garantía: ${_escCotHtml(eq.garantia)}` : '',
+        eq.lugarEntrega ? `Lugar: ${_escCotHtml(eq.lugarEntrega)}` : ''
+      ].filter(Boolean);
+
+      eqSummaryHtml = `
+        <div style="margin-top:4px; padding-top:4px; border-top:1px dashed var(--border); display:flex; flex-direction:column; gap:3px;">
+          ${specs ? `<div style="font-size:0.74rem; color:var(--text-primary);">${specs}</div>` : ''}
+          ${adits.length > 0 ? `
+            <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:1px;">
+              ${adits.map(a => `<span style="font-size:0.68rem; background:rgba(14,165,233,0.08); color:#0369a1; border:1px solid rgba(14,165,233,0.22); padding:1px 6px; border-radius:4px;">+ ${a.cantidad || 1}x ${_escCotHtml(a.descripcion)}${Number(a.monto) > 0 ? ' (' + formatearMonedaCotizacion((Number(a.cantidad) || 1) * Number(a.monto), cur) + ')' : ''}</span>`).join('')}
+            </div>
+          ` : ''}
+          ${conds.length > 0 ? `<div style="font-size:0.69rem; color:var(--text-muted);">${conds.join(' &bull; ')}</div>` : ''}
+          ${eq.notas ? `<div style="font-size:0.69rem; color:var(--text-secondary); font-style:italic;">"${_escCotHtml(eq.notas)}"</div>` : ''}
+        </div>
+      `;
+    }
+
+    html += `
+      <div style="display:flex; align-items:flex-start; justify-content:space-between; gap:0.6rem; background:var(--bg-card); border:1px solid ${isEquipo ? 'rgba(14,165,233,0.35)' : 'var(--border)'}; border-left:3px solid ${isEquipo ? '#0ea5e9' : 'var(--accent)'}; border-radius:6px; padding:0.55rem 0.75rem; width:100%;">
+        <div style="display:flex; flex-direction:column; gap:3px; flex:1; min-width:0;">
+          <div style="display:flex; align-items:center; gap:0.4rem; flex-wrap:wrap;">
+            ${badgeTipo}
+            <span style="font-size:0.8rem; font-weight:700; color:var(--text-primary); font-family:monospace;">SAP: ${_escCotHtml(c.sap || 'Sin SAP')}</span>
+            ${badgeMoneda}
+            ${hasPdf ? `<span style="font-size:0.68rem; color:#10b981; font-weight:600; display:inline-flex; align-items:center; gap:2px;"><i data-lucide="check" style="width:11px; height:11px;"></i> PDF</span>` : ''}
+          </div>
+          <div style="font-size:0.75rem; color:var(--text-secondary); display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+            <span>Monto: <strong style="color:var(--text-primary);">${formatearMonedaCotizacion(orig, cur)}</strong></span>
+            ${cur !== 'MXN' ? `<span style="font-size:0.7rem; color:#0284c7; background:rgba(14,165,233,0.08); padding:1px 6px; border-radius:4px;">TC $${tc} &rarr; <strong>${formatearMonedaCotizacion(mxnVal, 'MXN')}</strong></span>` : ''}
+          </div>
+          ${eqSummaryHtml}
+        </div>
+        <div style="display:flex; gap:0.25rem; flex-shrink:0;">
+          ${hasPdf ? `<button type="button" onclick="window.viewLinkedCotizacionPdf(${isModal}, '${ticketId || ''}', ${idx})" class="btn-icon" style="background:rgba(16,185,129,0.1); color:#10b981; border:1px solid rgba(16,185,129,0.2); border-radius:4px; padding:0.3rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;" title="Ver PDF"><i data-lucide="eye" style="width:14px; height:14px;"></i></button>` : ''}
+          <button type="button" onclick="window.editarLinkedCotizacion(${isModal}, '${ticketId || ''}', ${idx})" class="btn-icon" style="background:rgba(37,99,235,0.1); color:#2563eb; border:1px solid rgba(37,99,235,0.2); border-radius:4px; padding:0.3rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;" title="Editar Cotización"><i data-lucide="edit-3" style="width:14px; height:14px;"></i></button>
+          <button type="button" onclick="window.deleteLinkedCotizacion(${isModal}, '${ticketId || ''}', ${idx})" class="btn-icon" style="background:rgba(239,68,68,0.1); color:#ef4444; border:1px solid rgba(239,68,68,0.2); border-radius:4px; padding:0.3rem; cursor:pointer; display:inline-flex; align-items:center; justify-content:center;" title="Eliminar Cotización"><i data-lucide="trash-2" style="width:14px; height:14px;"></i></button>
         </div>
       </div>
     `;
@@ -1375,7 +1872,8 @@ function togglePasarCotizacionBtn(isModal, ticketId, enable) {
   if (!isModal && btnId) {
     const btn = document.getElementById(btnId);
     if (btn) {
-      const bypass = typeof window !== 'undefined' && window.isTemporaryNoQuotePeriodActive && window.isTemporaryNoQuotePeriodActive();
+      const g = _getGlobalRef();
+      const bypass = g.isTemporaryNoQuotePeriodActive && g.isTemporaryNoQuotePeriodActive();
       const finalEnable = enable || bypass;
       btn.disabled = !finalEnable;
       btn.style.opacity = finalEnable ? '1' : '0.5';
@@ -1385,9 +1883,10 @@ function togglePasarCotizacionBtn(isModal, ticketId, enable) {
 }
 
 async function deleteLinkedCotizacion(isModal, ticketId, index) {
+  const g = _getGlobalRef();
   let confirmed = false;
-  if (typeof window !== 'undefined' && typeof window.confirmarAccion === 'function') {
-    confirmed = await window.confirmarAccion({
+  if (typeof g.confirmarAccion === 'function') {
+    confirmed = await g.confirmarAccion({
       titulo: 'Desvincular Cotización',
       mensaje: '¿Está seguro de desvincular esta cotización?',
       textoCancelar: 'Cancelar',
@@ -1402,85 +1901,188 @@ async function deleteLinkedCotizacion(isModal, ticketId, index) {
   
   if (!confirmed) return;
   
-  const list = isModal
-    ? (typeof window !== 'undefined' ? window.editandoCotizaciones : [])
-    : (typeof window !== 'undefined' && window.quickEditandoCotizaciones ? window.quickEditandoCotizaciones[ticketId] : []);
+  const list = isModal ? (g.editandoCotizaciones || []) : (g.quickEditandoCotizaciones ? g.quickEditandoCotizaciones[ticketId] : []);
   if (list && list[index]) {
     list.splice(index, 1);
+    const state = _getCotFormState(isModal, ticketId);
+    if (state.editingIndex === index) state.editingIndex = -1;
     renderLinkedCotizaciones(isModal, ticketId);
     _notify('Cotización desvinculada.', 'info');
   }
 }
 
-function viewLinkedCotizacionPdf(isModal, ticketId, index) {
-  const list = isModal
-    ? (typeof window !== 'undefined' ? window.editandoCotizaciones : [])
-    : (typeof window !== 'undefined' && window.quickEditandoCotizaciones ? window.quickEditandoCotizaciones[ticketId] : []);
-  if (list && list[index] && list[index].pdf) {
-    const pdfData = list[index].pdf;
-    if (pdfData.startsWith('data:application/pdf;base64,')) {
-      const base64Content = pdfData.split(',')[1];
-      const binary = atob(base64Content);
-      const len = binary.length;
-      const buffer = new Uint8Array(len);
-      for (let i = 0; i < len; i++) {
-        buffer[i] = binary.charCodeAt(i);
-      }
-      const blob = new Blob([buffer], { type: 'application/pdf' });
-      const url = URL.createObjectURL(blob);
-      if (typeof window !== 'undefined') window.open(url, '_blank');
-    } else {
-      if (typeof window !== 'undefined') window.open(pdfData, '_blank');
+function _openPdfSource(pdfData, downloadName = null) {
+  const g = _getGlobalRef();
+  if (!pdfData) return;
+  if (downloadName) {
+    if (typeof document !== 'undefined') {
+      const link = document.createElement('a');
+      link.href = pdfData;
+      link.download = downloadName;
+      link.target = '_blank';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
     }
+    return;
   }
+  if (String(pdfData).startsWith('data:application/pdf;base64,')) {
+    const base64Content = pdfData.split(',')[1];
+    const binary = atob(base64Content);
+    const len = binary.length;
+    const buffer = new Uint8Array(len);
+    for (let i = 0; i < len; i++) {
+      buffer[i] = binary.charCodeAt(i);
+    }
+    const blob = new Blob([buffer], { type: 'application/pdf' });
+    const url = URL.createObjectURL(blob);
+    if (g.open) g.open(url, '_blank');
+  } else {
+    if (g.open) g.open(pdfData, '_blank');
+  }
+}
+
+function viewLinkedCotizacionPdf(isModal, ticketId, index) {
+  const g = _getGlobalRef();
+  let list = isModal ? (g.editandoCotizaciones || []) : (g.quickEditandoCotizaciones ? g.quickEditandoCotizaciones[ticketId] : null);
+  if (!list && ticketId) {
+    const tkts = _getTickets();
+    const t = tkts.find(x => x && x.id === ticketId);
+    if (t && Array.isArray(t.cotizacionesAdicionales)) list = t.cotizacionesAdicionales;
+  }
+  const item = (Array.isArray(list) && list[index]) ? list[index] : null;
+  if (!item) return;
+  if (item.pdfUrl) {
+    _openPdfSource(item.pdfUrl);
+    return;
+  }
+  if (item.pdf && item.pdf !== '__HAS_PDF__') {
+    _openPdfSource(item.pdf);
+    return;
+  }
+  if (index === 0 && ticketId && typeof g.visualizarPdfOnDemand === 'function') {
+    g.visualizarPdfOnDemand(ticketId, 'cotizacion');
+    return;
+  }
+  _notify('El PDF de esta cotización no está disponible localmente.', 'warning');
+}
+
+function downloadLinkedCotizacionPdf(isModal, ticketId, index) {
+  const g = _getGlobalRef();
+  let list = isModal ? (g.editandoCotizaciones || []) : (g.quickEditandoCotizaciones ? g.quickEditandoCotizaciones[ticketId] : null);
+  if (!list && ticketId) {
+    const tkts = _getTickets();
+    const t = tkts.find(x => x && x.id === ticketId);
+    if (t && Array.isArray(t.cotizacionesAdicionales)) list = t.cotizacionesAdicionales;
+  }
+  const item = (Array.isArray(list) && list[index]) ? list[index] : null;
+  if (!item) return;
+  const fname = item.pdfNombre || `Cotizacion_${item.sap || index + 1}.pdf`;
+  if (item.pdfUrl) {
+    _openPdfSource(item.pdfUrl, fname);
+    return;
+  }
+  if (item.pdf && item.pdf !== '__HAS_PDF__') {
+    _openPdfSource(item.pdf, fname);
+    return;
+  }
+  if (index === 0 && ticketId && typeof g.descargarPdfOnDemand === 'function') {
+    g.descargarPdfOnDemand(ticketId, 'cotizacion');
+    return;
+  }
+  _notify('El PDF de esta cotización no está disponible para descarga.', 'warning');
 }
 
 async function vincularNuevaCotizacion(isModal = true, ticketId = null) {
   if (typeof document === 'undefined') return;
+  const g = _getGlobalRef();
+  const state = _getCotFormState(isModal, ticketId);
+  const tipo = state.tipo === 'equipo' ? 'equipo' : 'mano_obra';
+  const { pfx, sfx } = _getCotFormKeys(isModal, ticketId);
+
   const sapInputId = isModal ? 't-cotizacion-sap' : `quick-cot-sap-${ticketId}`;
   const montoInputId = isModal ? 't-cotizacion-monto' : `quick-cot-monto-${ticketId}`;
   const pdfInputId = isModal ? 't-cotizacion-pdf' : `quick-cot-pdf-${ticketId}`;
 
-  const sapVal = document.getElementById(sapInputId)?.value.trim();
-  const montoVal = parseFloat(document.getElementById(montoInputId)?.value) || 0;
+  const sapVal = document.getElementById(sapInputId)?.value.trim() || '';
+  const montoOrigVal = parseFloat(document.getElementById(montoInputId)?.value) || 0;
+  const monedaVal = tipo === 'mano_obra' ? 'MXN' : (document.getElementById(`${pfx}-moneda${sfx}`)?.value || 'MXN').toUpperCase();
+  const tcInputVal = tipo === 'mano_obra' ? 1 : (parseFloat(document.getElementById(`${pfx}-tc${sfx}`)?.value) || 1);
 
-  if (!sapVal || montoVal <= 0) {
+  if (!sapVal || montoOrigVal <= 0) {
     _notify('Debe seleccionar una cotización de SAP válida y especificar un monto mayor a cero.', 'warning');
     return;
   }
+  if ((monedaVal === 'USD' || monedaVal === 'EUR') && !(tcInputVal > 0)) {
+    _notify(`Debe especificar un tipo de cambio válido para ${monedaVal}.`, 'warning');
+    return;
+  }
 
-  const list = isModal
-    ? (typeof window !== 'undefined' ? window.editandoCotizaciones : [])
-    : (typeof window !== 'undefined' && window.quickEditandoCotizaciones ? window.quickEditandoCotizaciones[ticketId] : []);
-  if (list && list.some(c => c.sap === sapVal)) {
-    _notify('Esta cotización ya ha sido vinculada.', 'warning');
+  let equipoData = null;
+  if (tipo === 'equipo') {
+    const marcaEl = document.getElementById(`${pfx}-eq-marca${sfx}`);
+    const modeloEl = document.getElementById(`${pfx}-eq-modelo${sfx}`);
+    const marca = (marcaEl?.value || '').trim();
+    const modelo = (modeloEl?.value || '').trim();
+    if (marcaEl || modeloEl) {
+      equipoData = {
+        marca,
+        modelo,
+        linea: document.getElementById(`${pfx}-eq-linea${sfx}`)?.value || 'CON',
+        condicion: document.getElementById(`${pfx}-eq-condicion${sfx}`)?.value || 'Nuevo',
+        anio: (document.getElementById(`${pfx}-eq-anio${sfx}`)?.value || '').trim(),
+        cantidad: Math.max(1, parseInt(document.getElementById(`${pfx}-eq-cantidad${sfx}`)?.value, 10) || 1),
+        precioUnitario: Math.max(0, parseFloat(document.getElementById(`${pfx}-eq-precio${sfx}`)?.value) || 0),
+        aditamentos: Array.isArray(state.aditamentos) ? JSON.parse(JSON.stringify(state.aditamentos)) : [],
+        tiempoEntrega: (document.getElementById(`${pfx}-eq-entrega${sfx}`)?.value || '').trim(),
+        vigencia: (document.getElementById(`${pfx}-eq-vigencia${sfx}`)?.value || '').trim(),
+        formaPago: (document.getElementById(`${pfx}-eq-pago${sfx}`)?.value || '').trim(),
+        garantia: (document.getElementById(`${pfx}-eq-garantia${sfx}`)?.value || '').trim(),
+        lugarEntrega: (document.getElementById(`${pfx}-eq-lugar${sfx}`)?.value || '').trim(),
+        notas: (document.getElementById(`${pfx}-eq-notas${sfx}`)?.value || '').trim()
+      };
+    }
+  }
+
+  const list = isModal ? (g.editandoCotizaciones || []) : (g.quickEditandoCotizaciones ? g.quickEditandoCotizaciones[ticketId] : []);
+  const editingIdx = (state.editingIndex >= 0 && Array.isArray(list) && list[state.editingIndex]) ? state.editingIndex : -1;
+  const prevItem = editingIdx >= 0 ? list[editingIdx] : null;
+
+  if (list && list.some((c, i) => i !== editingIdx && c.sap === sapVal)) {
+    _notify('Esta cotización SAP ya ha sido vinculada.', 'warning');
     return;
   }
 
   const statusDivId = isModal ? 't-sap-validation-status' : `quick-sap-validation-status-${ticketId}`;
   const statusDiv = document.getElementById(statusDivId);
-  const isBlocked = statusDiv && statusDiv.innerHTML.includes('🚫 Acceso Bloqueado');
+  const isBlocked = tipo === 'mano_obra' && statusDiv && statusDiv.innerHTML.includes('🚫 Acceso Bloqueado');
   if (isBlocked) {
     _notify('No se puede vincular: la validación con el PDF está bloqueada.', 'error');
     return;
   }
 
-  let pdfBase64 = null;
+  let pdfBase64 = prevItem ? (prevItem.pdf || null) : null;
+  let pdfUrl = prevItem ? (prevItem.pdfUrl || null) : null;
+  let pdfNombre = prevItem ? (prevItem.pdfNombre || null) : null;
+
   const fileInput = document.getElementById(pdfInputId);
   if (fileInput && fileInput.files.length > 0) {
+    const f = fileInput.files[0];
+    pdfNombre = f.name || `Cotizacion_${sapVal}.pdf`;
     pdfBase64 = await new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = (e) => resolve(e.target.result);
       reader.onerror = (e) => reject(e);
-      reader.readAsDataURL(fileInput.files[0]);
+      reader.readAsDataURL(f);
     });
-  } else {
-    if (typeof window !== 'undefined' && window._lastPdfExtracted && String(window._lastPdfExtracted.doc).trim() === String(sapVal).trim() && window._lastPdfExtracted.base64) {
-      pdfBase64 = window._lastPdfExtracted.base64;
+    pdfUrl = null;
+  } else if (!pdfBase64 && !pdfUrl) {
+    if (g._lastPdfExtracted && String(g._lastPdfExtracted.doc).trim() === String(sapVal).trim() && g._lastPdfExtracted.base64) {
+      pdfBase64 = g._lastPdfExtracted.base64;
     }
   }
 
-  if (!pdfBase64) {
+  if (!pdfBase64 && !pdfUrl) {
     const tId = isModal ? (typeof editandoTicketId !== 'undefined' ? editandoTicketId : null) : ticketId;
     const tkts = _getTickets();
     const t = tId ? tkts.find(x => x.id === tId) : null;
@@ -1489,26 +2091,55 @@ async function vincularNuevaCotizacion(isModal = true, ticketId = null) {
     }
   }
 
-  if (!pdfBase64) {
+  if (!pdfBase64 && !pdfUrl) {
     _notify('Debes subir el archivo PDF de la cotización.', 'warning');
     return;
   }
 
+  if (pdfBase64 && String(pdfBase64).startsWith('data:') && !pdfUrl && typeof g.uploadBase64ToStorage === 'function' && (typeof navigator === 'undefined' || navigator.onLine !== false)) {
+    try {
+      const safeTid = String(ticketId || (typeof editandoTicketId !== 'undefined' ? editandoTicketId : 'nuevo') || 'nuevo').replace(/[^a-zA-Z0-9_-]/g, '_');
+      const safeSap = String(sapVal).replace(/[^a-zA-Z0-9_-]/g, '_');
+      const uploaded = await g.uploadBase64ToStorage(pdfBase64, 'evidencias', `cotizaciones/${safeTid}/cot_${safeSap}_${Date.now()}.pdf`);
+      if (uploaded) pdfUrl = uploaded;
+    } catch (eUp) {
+      console.warn('[Cotizaciones] No se pudo subir PDF individual a Storage (queda copia local):', eUp?.message || eUp);
+    }
+  }
+
+  if (monedaVal === 'USD' || monedaVal === 'EUR') {
+    guardarTipoCambioCotizacion(monedaVal, tcInputVal);
+  }
+  const calc = calcularMontoMxnCotizacion(montoOrigVal, monedaVal, tcInputVal);
+
   const newCot = {
+    id: (prevItem && prevItem.id) ? prevItem.id : `cot_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    tipo,
     sap: sapVal,
-    monto: montoVal,
-    pdf: pdfBase64
+    moneda: calc.moneda,
+    tipoCambio: calc.tipoCambio,
+    montoOriginal: calc.montoOriginal,
+    monto: calc.montoMxn,
+    pdf: pdfBase64,
+    pdfUrl: pdfUrl || null,
+    pdfNombre: pdfNombre || `Cotizacion_${sapVal}.pdf`,
+    tienePdf: Boolean(pdfBase64 || pdfUrl),
+    estatus: (prevItem && prevItem.estatus) ? prevItem.estatus : 'Pendiente',
+    pedidoSap: (prevItem && prevItem.pedidoSap) ? prevItem.pedidoSap : '',
+    motivoRechazo: (prevItem && prevItem.motivoRechazo) ? prevItem.motivoRechazo : '',
+    fechaVinculacion: (prevItem && prevItem.fechaVinculacion) ? prevItem.fechaVinculacion : new Date().toISOString(),
+    ...(tipo === 'equipo' && equipoData ? { equipoData } : {})
   };
   
-  if (typeof window !== 'undefined') {
-    if (isModal) {
-      if (!window.editandoCotizaciones) window.editandoCotizaciones = [];
-      window.editandoCotizaciones.push(newCot);
-    } else {
-      if (!window.quickEditandoCotizaciones) window.quickEditandoCotizaciones = {};
-      if (!window.quickEditandoCotizaciones[ticketId]) window.quickEditandoCotizaciones[ticketId] = [];
-      window.quickEditandoCotizaciones[ticketId].push(newCot);
-    }
+  if (isModal) {
+    if (!g.editandoCotizaciones) g.editandoCotizaciones = [];
+    if (editingIdx >= 0) g.editandoCotizaciones[editingIdx] = newCot;
+    else g.editandoCotizaciones.push(newCot);
+  } else {
+    if (!g.quickEditandoCotizaciones) g.quickEditandoCotizaciones = {};
+    if (!g.quickEditandoCotizaciones[ticketId]) g.quickEditandoCotizaciones[ticketId] = [];
+    if (editingIdx >= 0) g.quickEditandoCotizaciones[ticketId][editingIdx] = newCot;
+    else g.quickEditandoCotizaciones[ticketId].push(newCot);
   }
 
   const sapEl = document.getElementById(sapInputId);
@@ -1517,9 +2148,9 @@ async function vincularNuevaCotizacion(isModal = true, ticketId = null) {
   if (montoEl) montoEl.value = '';
   if (fileInput) fileInput.value = '';
   
-  const labelTextSpan = document.getElementById(pdfInputId)?.parentElement.querySelector('.file-label-text');
+  const labelTextSpan = document.getElementById(pdfInputId)?.parentElement?.querySelector('.file-label-text');
   if (labelTextSpan) {
-    labelTextSpan.textContent = 'Subir cotización en PDF';
+    labelTextSpan.textContent = 'Arrastra aquí o selecciona tu cotización (PDF)';
   }
   const labelParent = document.getElementById(pdfInputId)?.parentElement;
   if (labelParent) {
@@ -1543,9 +2174,15 @@ async function vincularNuevaCotizacion(isModal = true, ticketId = null) {
     statusDiv.style.display = 'none';
     statusDiv.innerHTML = '';
   }
+  const customSapLabel = document.getElementById(`${sapInputId}-custom-label`);
+  if (customSapLabel) {
+    customSapLabel.textContent = '— Seleccione una cotización —';
+  }
+  g._lastPdfExtracted = null;
 
+  _resetCotizacionEquipoFormFields(isModal, ticketId);
   renderLinkedCotizaciones(isModal, ticketId);
-  _notify('Cotización vinculada correctamente.', 'success');
+  _notify(editingIdx >= 0 ? 'Cotización actualizada correctamente.' : (tipo === 'equipo' ? 'Cotización de Equipo vinculada correctamente.' : 'Cotización de Mano de Obra / Viáticos vinculada correctamente.'), 'success');
 }
 
 // Selector buscable reutilizable
@@ -3552,10 +4189,25 @@ if (typeof window !== 'undefined') {
   window.sincronizarConGitHub = sincronizarConGitHub;
   window.recargarCatalogoRefacciones = recargarCatalogoRefacciones;
   window.sincronizarRefaccionEnVivo = sincronizarRefaccionEnVivo;
+  window.COT_TIPOS_CAMBIO_DEFAULT = COT_TIPOS_CAMBIO_DEFAULT;
+  window.obtenerTiposCambioCotizacion = obtenerTiposCambioCotizacion;
+  window.guardarTipoCambioCotizacion = guardarTipoCambioCotizacion;
+  window.calcularMontoMxnCotizacion = calcularMontoMxnCotizacion;
+  window.formatearMonedaCotizacion = formatearMonedaCotizacion;
+  window.calcularResumenCotizacionesTicket = calcularResumenCotizacionesTicket;
+  window.seleccionarTipoCotizacionForm = seleccionarTipoCotizacionForm;
+  window.actualizarMonedaCotizacionForm = actualizarMonedaCotizacionForm;
+  window.actualizarPreviewMxnCotizacionForm = actualizarPreviewMxnCotizacionForm;
+  window.recalcularMontoEquipoCotizacionForm = recalcularMontoEquipoCotizacionForm;
+  window.renderAditamentosCotizacionForm = renderAditamentosCotizacionForm;
+  window.agregarAditamentoCotizacionForm = agregarAditamentoCotizacionForm;
+  window.eliminarAditamentoCotizacionForm = eliminarAditamentoCotizacionForm;
+  window.editarLinkedCotizacion = editarLinkedCotizacion;
   window.renderLinkedCotizaciones = renderLinkedCotizaciones;
   window.togglePasarCotizacionBtn = togglePasarCotizacionBtn;
   window.deleteLinkedCotizacion = deleteLinkedCotizacion;
   window.viewLinkedCotizacionPdf = viewLinkedCotizacionPdf;
+  window.downloadLinkedCotizacionPdf = downloadLinkedCotizacionPdf;
   window.vincularNuevaCotizacion = vincularNuevaCotizacion;
   window.initSearchableSelect = initSearchableSelect;
   window.poblarCotizacionesDropdown = poblarCotizacionesDropdown;
@@ -3599,10 +4251,25 @@ if (typeof window !== 'undefined') {
     obtenerEstadoDeltaSync,
     toggleDeltaSyncAuto,
     actualizarIndicadoresDeltaSyncUI,
+    COT_TIPOS_CAMBIO_DEFAULT,
+    obtenerTiposCambioCotizacion,
+    guardarTipoCambioCotizacion,
+    calcularMontoMxnCotizacion,
+    formatearMonedaCotizacion,
+    calcularResumenCotizacionesTicket,
+    seleccionarTipoCotizacionForm,
+    actualizarMonedaCotizacionForm,
+    actualizarPreviewMxnCotizacionForm,
+    recalcularMontoEquipoCotizacionForm,
+    renderAditamentosCotizacionForm,
+    agregarAditamentoCotizacionForm,
+    eliminarAditamentoCotizacionForm,
+    editarLinkedCotizacion,
     renderLinkedCotizaciones,
     togglePasarCotizacionBtn,
     deleteLinkedCotizacion,
     viewLinkedCotizacionPdf,
+    downloadLinkedCotizacionPdf,
     vincularNuevaCotizacion,
     initSearchableSelect,
     poblarCotizacionesDropdown,
@@ -3649,10 +4316,25 @@ export {
   obtenerEstadoDeltaSync,
   toggleDeltaSyncAuto,
   actualizarIndicadoresDeltaSyncUI,
+  COT_TIPOS_CAMBIO_DEFAULT,
+  obtenerTiposCambioCotizacion,
+  guardarTipoCambioCotizacion,
+  calcularMontoMxnCotizacion,
+  formatearMonedaCotizacion,
+  calcularResumenCotizacionesTicket,
+  seleccionarTipoCotizacionForm,
+  actualizarMonedaCotizacionForm,
+  actualizarPreviewMxnCotizacionForm,
+  recalcularMontoEquipoCotizacionForm,
+  renderAditamentosCotizacionForm,
+  agregarAditamentoCotizacionForm,
+  eliminarAditamentoCotizacionForm,
+  editarLinkedCotizacion,
   renderLinkedCotizaciones,
   togglePasarCotizacionBtn,
   deleteLinkedCotizacion,
   viewLinkedCotizacionPdf,
+  downloadLinkedCotizacionPdf,
   vincularNuevaCotizacion,
   initSearchableSelect,
   poblarCotizacionesDropdown,

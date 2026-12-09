@@ -89,14 +89,24 @@ function abrirTicket(id) {
       }
     } else if (t.cotizacionSAP) {
       window.editandoCotizaciones = [{
+        tipo: 'mano_obra',
         sap: t.cotizacionSAP,
         monto: t.montoCotizacion || 0,
+        montoOriginal: t.montoCotizacion || 0,
+        moneda: 'MXN',
+        tipoCambio: 1,
         pdf: t.pdfCotizacion || null
       }];
     }
   }
 
   setTimeout(() => {
+    if (window.seleccionarTipoCotizacionForm) {
+      window.seleccionarTipoCotizacionForm(true, null, 'mano_obra');
+    }
+    if (window.actualizarMonedaCotizacionForm) {
+      window.actualizarMonedaCotizacionForm(true, null);
+    }
     if (window.renderLinkedCotizaciones) {
       window.renderLinkedCotizaciones(true);
     }
@@ -1851,13 +1861,17 @@ async function guardarTicket(e) {
     kitServicioNombre: kitNombreSeleccionado || (t_existente ? (t_existente.kitServicioNombre || '') : ''),
     estado,
     cotizacionSAP: (window.editandoCotizaciones && window.editandoCotizaciones.length > 0) ? window.editandoCotizaciones[0].sap : '',
-    montoCotizacion: (window.editandoCotizaciones && window.editandoCotizaciones.length > 0) ? window.editandoCotizaciones.reduce((sum, c) => sum + (Number(c.monto) || 0), 0) : null,
+    montoCotizacion: (window.editandoCotizaciones && window.editandoCotizaciones.length > 0)
+      ? (typeof window.calcularResumenCotizacionesTicket === 'function'
+          ? window.calcularResumenCotizacionesTicket(window.editandoCotizaciones).totalMxn
+          : window.editandoCotizaciones.reduce((sum, c) => sum + (Number(c.monto) || 0), 0))
+      : null,
     cotAceptada: document.querySelector('input[name="t-cot-aceptada"]:checked')?.value || '',
     motivoRechazo: document.getElementById('t-motivo-rechazo')?.value.trim() || '',
     pedidoSAP: document.getElementById('t-pedido-sap')?.value.trim() || '',
     tecnicosAsignados: [],
     pdfPedido: pdfPedidoBase64,
-    pdfCotizacion: ((window.editandoCotizaciones && window.editandoCotizaciones.length > 0) ? window.editandoCotizaciones[0].pdf : null) || pdfCotizacionBase64 || (t_existente ? t_existente.pdfCotizacion : null),
+    pdfCotizacion: ((window.editandoCotizaciones && window.editandoCotizaciones.length > 0) ? (window.editandoCotizaciones[0].pdf || window.editandoCotizaciones[0].pdfUrl) : null) || pdfCotizacionBase64 || (t_existente ? t_existente.pdfCotizacion : null),
     cotizacionesAdicionales: window.editandoCotizaciones || [],
     comentariosInternos: t_existente ? (t_existente.comentariosInternos || []) : [],
     esPrueba: t_existente ? (t_existente.esPrueba || false) : isTestModeActive(),

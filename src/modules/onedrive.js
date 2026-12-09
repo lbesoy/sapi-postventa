@@ -170,20 +170,9 @@ if (typeof window !== 'undefined') {
   window.onedriveMockDb = onedriveMockDb;
 }
 
-// Función para inyectar dinámicamente el SDK real de OneDrive (conservada por compatibilidad)
+// Compatibilidad: OneDrive usa Microsoft Graph API + OAuth2 nativo (js.live.net/v7.2 fue retirado por Microsoft)
 export function cargarSdkOneDrive(callback) {
-  if (typeof window !== 'undefined' && window.OneDrive) {
-    if (callback) callback();
-    return;
-  }
-  if (typeof document !== 'undefined') {
-    const script = document.createElement('script');
-    script.src = 'https://js.live.net/v7.2/OneDrive.js';
-    script.onload = () => {
-      if (callback) callback();
-    };
-    document.head.appendChild(script);
-  }
+  if (typeof callback === 'function') callback();
 }
 
 // Helper para formatear bytes de Microsoft Graph

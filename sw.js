@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eurorep-postventa-v427';
+const CACHE_NAME = 'eurorep-postventa-v428';
 const ASSETS = [
   '/',
   '/index.html',
@@ -71,7 +71,6 @@ const ASSETS = [
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
-  'https://js.live.net/v7.2/OneDrive.js',
   'https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap'
 ];
 

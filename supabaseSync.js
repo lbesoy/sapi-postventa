@@ -384,6 +384,40 @@ function padCard(val) {
   return digits ? digits.padStart(4, '0').slice(-4) : '';
 }
 
+async function syncTicketCotizacionesPdfs(ticketData) {
+  if (!ticketData || !Array.isArray(ticketData.cotizacionesAdicionales) || ticketData.cotizacionesAdicionales.length === 0) {
+    return false;
+  }
+  if (typeof window === 'undefined' || typeof window.uploadBase64ToStorage !== 'function') {
+    return false;
+  }
+  let updated = false;
+  const safeTid = String(ticketData.id || ticketData.folio || 'ticket').replace(/[^a-zA-Z0-9_-]/g, '_');
+  for (let i = 0; i < ticketData.cotizacionesAdicionales.length; i++) {
+    const c = ticketData.cotizacionesAdicionales[i];
+    if (!c || typeof c !== 'object') continue;
+    if (typeof c.pdf === 'string' && c.pdf.startsWith('data:') && !c.pdfUrl) {
+      try {
+        const safeSap = String(c.sap || `cot_${i + 1}`).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const publicUrl = await window.uploadBase64ToStorage(
+          c.pdf,
+          'evidencias',
+          `cotizaciones/${safeTid}/cot_${safeSap}_${i}_${Date.now()}.pdf`
+        );
+        if (publicUrl) {
+          c.pdfUrl = publicUrl;
+          c.tienePdf = true;
+          updated = true;
+        }
+      } catch (err) {
+        console.warn('[Storage] Error subiendo PDF de cotización individual:', err?.message || err);
+      }
+    }
+  }
+  return updated;
+}
+window.syncTicketCotizacionesPdfs = syncTicketCotizacionesPdfs;
+
 window.ticketToRow = ticketToRow;
 function ticketToRow(t) {
   // Encontrar el ID del cliente por su nombre o preservar el nombre directo
@@ -546,7 +580,7 @@ function ticketToRow(t) {
     cotizaciones_adicionales: (t.cotizacionesAdicionales || []).map(c => {
       if (!c || typeof c !== 'object') return c;
       const { pdf, pdfGuia, ...rest } = c;
-      return { ...rest, tienePdf: !!pdf || !!pdfGuia || !!c.tienePdf };
+      return { ...rest, tienePdf: !!pdf || !!pdfGuia || !!c.pdfUrl || !!c.tienePdf };
     }),
     es_prueba: !!(t.esPrueba || (t.folio && t.folio.includes('PRUEBA')) || (t.asunto && t.asunto.startsWith('[PRUEBA]')))
   };
@@ -690,6 +724,18 @@ function rowToTicket(t, idsWithPedido, idsWithCotizacion) {
     claraTotal: (t.clara_total !== undefined && t.clara_total !== null) ? Number(t.clara_total) : null,
     refaccionesSeleccionadas: refaccionesVal,
     cotizacionesAdicionales: cotizacionesVal,
+    tieneCotManoObra: t.tiene_cot_mano_obra !== undefined
+      ? Boolean(t.tiene_cot_mano_obra)
+      : (Array.isArray(cotizacionesVal) && cotizacionesVal.some(c => c && c.tipo !== 'equipo')) || Boolean(t.cotizacion_sap && (!Array.isArray(cotizacionesVal) || cotizacionesVal.length === 0)),
+    tieneCotEquipos: t.tiene_cot_equipos !== undefined
+      ? Boolean(t.tiene_cot_equipos)
+      : (Array.isArray(cotizacionesVal) && cotizacionesVal.some(c => c && c.tipo === 'equipo')),
+    totalCotManoObraMxn: (t.total_cot_mano_obra_mxn !== undefined && t.total_cot_mano_obra_mxn !== null)
+      ? Number(t.total_cot_mano_obra_mxn)
+      : (Array.isArray(cotizacionesVal) ? cotizacionesVal.filter(c => c && c.tipo !== 'equipo').reduce((s, c) => s + (Number(c.monto) || 0), 0) : 0),
+    totalCotEquiposMxn: (t.total_cot_equipos_mxn !== undefined && t.total_cot_equipos_mxn !== null)
+      ? Number(t.total_cot_equipos_mxn)
+      : (Array.isArray(cotizacionesVal) ? cotizacionesVal.filter(c => c && c.tipo === 'equipo').reduce((s, c) => s + (Number(c.monto) || 0), 0) : 0),
     estado: t.estado,
     cotizacionSAP: t.cotizacion_sap,
     montoCotizacion: (t.monto_cotizacion !== undefined && t.monto_cotizacion !== null)
@@ -2487,6 +2533,7 @@ async function _executePushToSupabase(tabla, item, options = {}) {
     } else if (tabla === 'ordenes' && typeof window.ordenToRow === 'function') {
       row = window.ordenToRow(item);
     } else if (tabla === 'tickets' && typeof window.ticketToRow === 'function') {
+      await syncTicketCotizacionesPdfs(item);
       row = window.ticketToRow(item);
     } else if (tabla === 'levantamientos' && typeof window.levantamientoToRow === 'function') {
       row = window.levantamientoToRow(item);
@@ -3203,6 +3250,7 @@ async function _processSyncQueueInternal() {
           }
 
           if (item.table === 'tickets') {
+            await syncTicketCotizacionesPdfs(item.data);
             payload = ticketToRow(item.data);
           } else if (item.table === 'ordenes') {
             let finalId = item.data.id;
