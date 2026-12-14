@@ -1147,11 +1147,31 @@ export function mergeEvidencias(target, source, excludedUrls = []) {
   if (Array.isArray(t.adicionales)) t.adicionales.forEach(addAdicional);
   if (Array.isArray(s.adicionales)) s.adicionales.forEach(addAdicional);
 
-  return {
+  const mergedAdicMeta = {
+    ...(s.metadata && s.metadata.adicionales && typeof s.metadata.adicionales === 'object' ? s.metadata.adicionales : {}),
+    ...(t.metadata && t.metadata.adicionales && typeof t.metadata.adicionales === 'object' ? t.metadata.adicionales : {})
+  };
+  excludeSet.forEach(exUrl => {
+    if (exUrl && Object.prototype.hasOwnProperty.call(mergedAdicMeta, exUrl)) {
+      delete mergedAdicMeta[exUrl];
+    }
+  });
+  const mergedMeta = {};
+  const metaInicio = (t.metadata && t.metadata.fotoInicio) || (s.metadata && s.metadata.fotoInicio) || null;
+  const metaFin = (t.metadata && t.metadata.fotoFin) || (s.metadata && s.metadata.fotoFin) || null;
+  if (fotoInicio && metaInicio) mergedMeta.fotoInicio = metaInicio;
+  if (fotoFin && metaFin) mergedMeta.fotoFin = metaFin;
+  if (Object.keys(mergedAdicMeta).length > 0) mergedMeta.adicionales = mergedAdicMeta;
+
+  const result = {
     fotoInicio,
     fotoFin,
     adicionales: adicionalesList
   };
+  if (Object.keys(mergedMeta).length > 0) {
+    result.metadata = mergedMeta;
+  }
+  return result;
 }
 
 export function sincronizarAsteriscosCamposObligatorios(container) {

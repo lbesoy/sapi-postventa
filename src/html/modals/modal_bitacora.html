@@ -1,6 +1,6 @@
     <!-- MODAL BITÁCORA -->
     <div class="modal-overlay" id="modal-bitacora-overlay"  style="z-index: 500;">
-      <div class="modal" id="modal-bitacora" style="max-width:500px;">
+      <div class="modal" id="modal-bitacora" style="max-width:560px;">
         <div class="modal-header">
           <h2 id="modal-bitacora-title">Agregar Nota a Bitácora</h2>
           <button class="modal-close" onclick="cerrarBitacora()">✕</button>
@@ -24,6 +24,46 @@
               <input type="time" id="bitacora-salida" required />
             </div>
           </div>
+
+          <!-- Fotos de Entrada y Salida con marca de agua de fecha/hora (EXIF o Cámara) -->
+          <div class="form-group full-width" id="grupo-bitacora-fotos" style="margin-top:0.85rem;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(205px, 1fr)); gap:0.75rem;">
+              <div style="background:var(--bg-body); border:1px solid var(--border); border-radius:8px; padding:0.7rem; display:flex; flex-direction:column; gap:0.45rem;">
+                <label id="lbl-bitacora-foto-entrada" style="margin:0; font-size:0.78rem; font-weight:700; color:var(--text-secondary);">Foto de Entrada <span class="required-asterisk">*</span></label>
+                <div id="bitacora-foto-entrada-box" style="width:100%; height:105px; border-radius:6px; border:1px dashed var(--border); background:var(--bg-card); display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
+                  <span style="font-size:0.72rem; color:var(--text-muted); text-align:center; padding:0.4rem;">Sin foto de entrada</span>
+                </div>
+                <div id="bitacora-foto-entrada-meta" style="min-height:18px; display:flex; align-items:center;"></div>
+                <div style="display:flex; gap:0.4rem;">
+                  <button type="button" class="btn-primary" onclick="window.capturarFotoBitacoraCamara('entrada')" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px;">
+                    <i data-lucide="camera" style="width:13px;height:13px;"></i> Cámara
+                  </button>
+                  <label class="btn-secondary" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px; margin:0; cursor:pointer;">
+                    <i data-lucide="image" style="width:13px;height:13px;"></i> Galería
+                    <input type="file" id="bitacora-foto-entrada-file" accept="image/*" onchange="window.procesarFotoBitacoraInput('entrada', this, false)" style="display:none;" />
+                  </label>
+                </div>
+              </div>
+
+              <div style="background:var(--bg-body); border:1px solid var(--border); border-radius:8px; padding:0.7rem; display:flex; flex-direction:column; gap:0.45rem;">
+                <label id="lbl-bitacora-foto-salida" style="margin:0; font-size:0.78rem; font-weight:700; color:var(--text-secondary);">Foto de Salida <span class="required-asterisk">*</span></label>
+                <div id="bitacora-foto-salida-box" style="width:100%; height:105px; border-radius:6px; border:1px dashed var(--border); background:var(--bg-card); display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
+                  <span style="font-size:0.72rem; color:var(--text-muted); text-align:center; padding:0.4rem;">Sin foto de salida</span>
+                </div>
+                <div id="bitacora-foto-salida-meta" style="min-height:18px; display:flex; align-items:center;"></div>
+                <div style="display:flex; gap:0.4rem;">
+                  <button type="button" class="btn-primary" onclick="window.capturarFotoBitacoraCamara('salida')" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px;">
+                    <i data-lucide="camera" style="width:13px;height:13px;"></i> Cámara
+                  </button>
+                  <label class="btn-secondary" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px; margin:0; cursor:pointer;">
+                    <i data-lucide="image" style="width:13px;height:13px;"></i> Galería
+                    <input type="file" id="bitacora-foto-salida-file" accept="image/*" onchange="window.procesarFotoBitacoraInput('salida', this, false)" style="display:none;" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="form-group full-width" id="grupo-bitacora-traslados" style="margin-top:0.75rem; display:flex; gap:1rem;">
             <div style="flex:1;" id="col-traslado-ida">
               <label>Horas Traslado (Ida)</label>

@@ -1772,15 +1772,19 @@ body.light-mode {
 
 /* ===== LOGIN SCREEN ===== */
 .login-screen {
-  position: fixed; inset: 0; z-index: 9999;
+  position: fixed; inset: 0; z-index: 15000;
   background: #0a0c14;
   display: flex; align-items: center; justify-content: center;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  pointer-events: auto;
+  touch-action: manipulation;
 }
 .login-screen.hidden { display: none; }
 
 .login-bg-grid {
   position: fixed; inset: 0; z-index: 0;
+  pointer-events: none;
   background-image:
     linear-gradient(rgba(232,130,12,0.04) 1px, transparent 1px),
     linear-gradient(90deg, rgba(232,130,12,0.04) 1px, transparent 1px);
@@ -1793,7 +1797,8 @@ body.light-mode {
 }
 
 .login-container {
-  position: relative; z-index: 1;
+  position: relative; z-index: 2;
+  pointer-events: auto;
   background: var(--bg-secondary);
   border: 1px solid var(--border);
   border-radius: 1.25rem;
@@ -1801,6 +1806,18 @@ body.light-mode {
   width: 100%; max-width: 480px;
   box-shadow: 0 24px 80px rgba(0,0,0,0.6), 0 0 0 1px rgba(232,130,12,0.08);
   animation: loginEntrada 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.login-container input,
+.login-container select,
+.login-container textarea {
+  user-select: text !important;
+  -webkit-user-select: text !important;
+  pointer-events: auto !important;
+  touch-action: manipulation !important;
+}
+.login-container .form-group svg,
+.login-container .form-group i[data-lucide] {
+  pointer-events: none !important;
 }
 @keyframes loginEntrada {
   from { opacity: 0; transform: translateY(24px) scale(0.97); }
@@ -3029,6 +3046,7 @@ body.light-mode {
     aspect-ratio: 1 / 1 !important;
     padding: 0 !important;
     margin: 0 !important;
+    gap: 0 !important;
     border-radius: 50% !important;
     justify-content: center !important;
     display: inline-flex !important;
@@ -3060,6 +3078,7 @@ body.light-mode {
     display: flex !important;
     align-items: center !important;
     justify-content: center !important;
+    text-align: center !important;
     font-size: 0.9rem !important;
     font-weight: 800 !important;
     line-height: 1 !important;
@@ -3069,7 +3088,8 @@ body.light-mode {
     box-sizing: border-box !important;
   }
   .session-badge .session-info,
-  .session-badge i[data-lucide="chevron-down"] {
+  .session-badge i[data-lucide="chevron-down"],
+  .session-badge svg {
     display: none !important;
   }
 
@@ -4491,12 +4511,24 @@ body.is-android .session-badge {
   min-height: 36px !important;
   max-height: 36px !important;
   aspect-ratio: 1 / 1 !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
   border-radius: 50% !important;
   flex-shrink: 0 !important;
   flex-grow: 0 !important;
   align-self: center !important;
   box-sizing: border-box !important;
   overflow: hidden !important;
+}
+
+body.is-native-app .session-badge svg,
+body.is-android .session-badge svg,
+body.is-native-app .session-badge .session-info,
+body.is-android .session-badge .session-info {
+  display: none !important;
 }
 
 body.is-native-app .session-badge .session-avatar,
@@ -4514,6 +4546,9 @@ body.is-android .session-badge .session-avatar {
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
+  text-align: center !important;
+  padding: 0 !important;
+  margin: 0 !important;
 }
 
 body.is-native-app .topbar-logo-badge,
@@ -7362,6 +7397,117 @@ body.light-mode .sapi-ptr-pill {
 @keyframes ptr-spin {
   0% { transform: rotate(0deg); }
   100% { transform: rotate(360deg); }
+}
+
+/* ============================================================
+   LOGIN MÓVIL / APP ANDROID (Proporcionado, con márgenes limpios)
+   ============================================================ */
+@media (max-width: 768px) {
+  .login-screen {
+    padding: max(20px, env(safe-area-inset-top, 20px)) 20px max(24px, env(safe-area-inset-bottom, 24px)) 20px !important;
+    box-sizing: border-box !important;
+    align-items: flex-start !important;
+    justify-content: center !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    touch-action: pan-y !important;
+  }
+
+  .login-bg-grid {
+    animation: none !important;
+    pointer-events: none !important;
+  }
+
+  .login-container {
+    width: 100% !important;
+    max-width: 340px !important;
+    padding: 1.5rem 1.25rem 1.35rem !important;
+    border-radius: 16px !important;
+    box-sizing: border-box !important;
+    margin: auto !important;
+    animation: none !important;
+  }
+
+  .login-logo-wrap {
+    margin-bottom: 1rem !important;
+  }
+
+  .login-logo-img {
+    height: 48px !important;
+  }
+
+  .login-title {
+    font-size: 1.2rem !important;
+    margin-bottom: 0.2rem !important;
+  }
+
+  .login-sub {
+    font-size: 0.78rem !important;
+    margin-bottom: 0.9rem !important;
+  }
+
+  .login-crear-form {
+    gap: 0.65rem !important;
+    margin-top: 0.5rem !important;
+  }
+
+  .login-container .form-group {
+    margin-bottom: 0 !important;
+  }
+
+  .login-container .form-group label {
+    font-size: 0.76rem !important;
+    margin-bottom: 0.3rem !important;
+  }
+
+  .login-container .form-group input,
+  .login-container .form-group select {
+    height: 44px !important;
+    padding-top: 0.5rem !important;
+    padding-bottom: 0.5rem !important;
+    font-size: 16px !important;
+    box-sizing: border-box !important;
+  }
+
+  .login-container .form-group svg,
+  .login-container .form-group i[data-lucide] {
+    top: 50% !important;
+    transform: translateY(-50%) !important;
+    width: 15px !important;
+    height: 15px !important;
+    pointer-events: none !important;
+  }
+
+  .login-container .pin-error:empty {
+    display: none !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+  }
+
+  .login-container .pin-error {
+    font-size: 0.74rem !important;
+    margin-top: 0.15rem !important;
+    margin-bottom: 0.25rem !important;
+  }
+
+  .login-container .btn-primary {
+    padding: 0.65rem 1rem !important;
+    font-size: 0.86rem !important;
+    margin-top: 0.35rem !important;
+    border-radius: 10px !important;
+  }
+
+  .login-divider {
+    margin-top: 1rem !important;
+    margin-bottom: 0.65rem !important;
+    font-size: 0.72rem !important;
+  }
+
+  .login-setup-btn {
+    padding: 0.55rem 0.75rem !important;
+    font-size: 0.78rem !important;
+    border-radius: 10px !important;
+  }
 }
 
 /* ============================================================

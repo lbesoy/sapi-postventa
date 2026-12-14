@@ -57,6 +57,208 @@ function calcularRangoFechasLaboral(diasHabilAtras) {
   };
 }
 
+function resetearFotosBitacoraDraft(initialEntry = null, isTrasladoMode = false) {
+  if (typeof window !== 'undefined') {
+    window._bitacoraFotosDraft = {
+      entrada: initialEntry ? (initialEntry.fotoEntrada || null) : null,
+      entradaMeta: initialEntry ? (initialEntry.fotoEntradaMeta || null) : null,
+      salida: initialEntry ? (initialEntry.fotoSalida || null) : null,
+      salidaMeta: initialEntry ? (initialEntry.fotoSalidaMeta || null) : null
+    };
+  }
+  if (typeof document === 'undefined') return;
+  const lblEnt = document.getElementById('lbl-bitacora-foto-entrada');
+  const lblSal = document.getElementById('lbl-bitacora-foto-salida');
+  if (lblEnt) {
+    lblEnt.innerHTML = isTrasladoMode
+      ? 'Foto de Entrada <span style="font-weight:400; color:var(--text-muted); font-size:0.7rem;">(Opcional)</span>'
+      : 'Foto de Entrada <span class="required-asterisk">*</span>';
+  }
+  if (lblSal) {
+    lblSal.innerHTML = isTrasladoMode
+      ? 'Foto de Salida <span style="font-weight:400; color:var(--text-muted); font-size:0.7rem;">(Opcional)</span>'
+      : 'Foto de Salida <span class="required-asterisk">*</span>';
+  }
+  const entFile = document.getElementById('bitacora-foto-entrada-file');
+  const salFile = document.getElementById('bitacora-foto-salida-file');
+  if (entFile) entFile.value = '';
+  if (salFile) salFile.value = '';
+  renderFotosBitacoraPreview();
+}
+
+function renderFotosBitacoraPreview() {
+  if (typeof document === 'undefined') return;
+  const draft = (typeof window !== 'undefined' && window._bitacoraFotosDraft)
+    ? window._bitacoraFotosDraft
+    : { entrada: null, entradaMeta: null, salida: null, salidaMeta: null };
+
+  ['entrada', 'salida'].forEach(tipo => {
+    const box = document.getElementById(`bitacora-foto-${tipo}-box`);
+    const metaEl = document.getElementById(`bitacora-foto-${tipo}-meta`);
+    const url = draft[tipo];
+    const meta = draft[tipo + 'Meta'];
+    const labelTxt = tipo === 'entrada' ? 'entrada' : 'salida';
+
+    if (box) {
+      if (url) {
+        const safeUrl = String(url).replace(/'/g, "\\'");
+        box.style.borderStyle = 'solid';
+        box.innerHTML = `
+          <img src="${url}" style="width:100%; height:100%; object-fit:cover; cursor:pointer;" onclick="if(window.previsualizarImagenCompleta) window.previsualizarImagenCompleta('${safeUrl}', 'Foto de ${labelTxt}')" title="Clic para ampliar" />
+          <button type="button" onclick="window.limpiarFotoBitacora('${tipo}')" style="position:absolute; top:4px; right:4px; width:22px; height:22px; border-radius:50%; background:rgba(239,68,68,0.92); color:#fff; border:none; cursor:pointer; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700;" title="Quitar foto">✕</button>
+        `;
+      } else {
+        box.style.borderStyle = 'dashed';
+        box.innerHTML = `<span style="font-size:0.72rem; color:var(--text-muted); text-align:center; padding:0.4rem;">Sin foto de ${labelTxt}</span>`;
+      }
+    }
+    if (metaEl) {
+      if (url && meta && meta.fechaFoto) {
+        const isVerified = meta.origen !== 'galeria_sin_exif';
+        const color = isVerified ? '#16a34a' : '#d97706';
+        const bg = isVerified ? 'rgba(34,197,94,0.12)' : 'rgba(245,158,11,0.14)';
+        metaEl.innerHTML = `<span style="font-size:0.66rem; font-weight:600; color:${color}; background:${bg}; padding:1px 6px; border-radius:999px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%;">● ${meta.fechaFoto} · ${meta.origenBadge || (meta.tieneExif ? 'EXIF' : 'Sin EXIF')}</span>`;
+      } else if (url) {
+        metaEl.innerHTML = `<span style="font-size:0.66rem; color:var(--text-muted);">Foto cargada</span>`;
+      } else {
+        metaEl.innerHTML = '';
+      }
+    }
+  });
+  if (typeof lucide !== 'undefined') lucide.createIcons();
+}
+
+function limpiarFotoBitacora(tipo) {
+  if (typeof window === 'undefined' || !window._bitacoraFotosDraft) return;
+  if (tipo !== 'entrada' && tipo !== 'salida') return;
+  window._bitacoraFotosDraft[tipo] = null;
+  window._bitacoraFotosDraft[tipo + 'Meta'] = null;
+  const fileEl = document.getElementById(`bitacora-foto-${tipo}-file`);
+  if (fileEl) fileEl.value = '';
+  renderFotosBitacoraPreview();
+}
+
+async function _guardarFotoBitacoraProcesada(tipo, blob, dataUrl, metadata) {
+  if (typeof window === 'undefined') return;
+  if (!window._bitacoraFotosDraft) {
+    window._bitacoraFotosDraft = { entrada: null, entradaMeta: null, salida: null, salidaMeta: null };
+  }
+  const ordenId = window.currentBitacoraOrdenId || 'sin_orden';
+  let finalUrl = dataUrl;
+  let savedOffline = false;
+
+  if ((typeof navigator === 'undefined' || navigator.onLine !== false) && window.supabaseClient && window.supabaseClient.storage && blob) {
+    try {
+      const uniqueName = `bitacora_${tipo}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}.jpg`;
+      const filePath = `ordenes/${ordenId}/${uniqueName}`.replace(/[\[\]\*?]/g, '');
+      const { error: uploadErr } = await window.supabaseClient.storage
+        .from('evidencias')
+        .upload(filePath, blob, { cacheControl: '3600', upsert: true });
+      if (uploadErr) throw uploadErr;
+      const { data: urlData } = window.supabaseClient.storage
+        .from('evidencias')
+        .getPublicUrl(filePath);
+      if (urlData && urlData.publicUrl) {
+        finalUrl = urlData.publicUrl;
+      }
+    } catch (eUp) {
+      console.warn('[Bitácora] Fallo subida directa de foto a Storage (se guarda copia local):', eUp?.message || eUp);
+      savedOffline = true;
+    }
+  } else {
+    savedOffline = true;
+  }
+
+  window._bitacoraFotosDraft[tipo] = finalUrl;
+  window._bitacoraFotosDraft[tipo + 'Meta'] = metadata || null;
+  renderFotosBitacoraPreview();
+
+  if (typeof mostrarNotificacion === 'function') {
+    const labelTxt = tipo === 'entrada' ? 'Entrada' : 'Salida';
+    const metaInfo = metadata && metadata.fechaFoto ? ` (${metadata.fechaFoto} · ${metadata.origenBadge})` : '';
+    mostrarNotificacion(
+      savedOffline ? `Foto de ${labelTxt} lista en modo local${metaInfo}` : `Foto de ${labelTxt} cargada${metaInfo}`,
+      'success'
+    );
+  }
+}
+
+async function procesarFotoBitacoraInput(tipo, inputEl, fromCamera = false) {
+  if (!inputEl || !inputEl.files || !inputEl.files[0]) return;
+  const file = inputEl.files[0];
+  try {
+    if (typeof mostrarNotificacion === 'function') {
+      mostrarNotificacion('Leyendo metadata y estampando fecha en la foto...', 'info');
+    }
+    const etiqueta = tipo === 'entrada' ? 'Entrada' : 'Salida';
+    let blob = null;
+    let dataUrl = null;
+    let metadata = null;
+    if (typeof window.procesarFotoConMarcaDeAgua === 'function') {
+      const proc = await window.procesarFotoConMarcaDeAgua(file, {
+        maxDimension: 1200,
+        quality: 0.85,
+        origenForzado: fromCamera ? 'camara' : null,
+        etiqueta
+      });
+      blob = proc.blob;
+      dataUrl = proc.dataUrl;
+      metadata = proc.metadata;
+    } else {
+      dataUrl = await new Promise((resolve, reject) => {
+        const fr = new FileReader();
+        fr.onload = e => resolve(e.target.result);
+        fr.onerror = reject;
+        fr.readAsDataURL(file);
+      });
+    }
+    await _guardarFotoBitacoraProcesada(tipo, blob, dataUrl, metadata);
+  } catch (err) {
+    console.error('[Bitácora] Error procesando foto:', err);
+    if (typeof mostrarNotificacion === 'function') {
+      mostrarNotificacion('No se pudo procesar la foto: ' + (err.message || err), 'error');
+    }
+  } finally {
+    inputEl.value = '';
+  }
+}
+
+async function capturarFotoBitacoraCamara(tipo) {
+  const etiqueta = tipo === 'entrada' ? 'Entrada' : 'Salida';
+  if (typeof window.capturarFotoNativa === 'function') {
+    try {
+      const captured = await window.capturarFotoNativa({
+        quality: 80,
+        maxWidth: 1200,
+        sourceType: 'camera',
+        watermark: true,
+        etiqueta,
+        returnFull: true
+      });
+      if (!captured) return;
+      const dataUrl = typeof captured === 'string' ? captured : captured.dataUrl;
+      const metadata = (captured && typeof captured === 'object') ? (captured.metadata || null) : null;
+      let blob = (captured && typeof captured === 'object' && captured.blob) ? captured.blob : null;
+      if (!blob && dataUrl) {
+        try {
+          const res = await fetch(dataUrl);
+          blob = await res.blob();
+        } catch (eB) {}
+      }
+      await _guardarFotoBitacoraProcesada(tipo, blob, dataUrl, metadata);
+      return;
+    } catch (err) {
+      console.error('[Bitácora] Error en cámara nativa:', err);
+      if (typeof mostrarNotificacion === 'function') {
+        mostrarNotificacion('Error al capturar foto con cámara.', 'error');
+      }
+      return;
+    }
+  }
+  const fallbackInput = document.getElementById(`bitacora-foto-${tipo}-file`);
+  if (fallbackInput) fallbackInput.click();
+}
+
 function abrirBitacora(id, defaultNote = '', isOnlyTraslado = false) {
   if (typeof document === 'undefined') return;
   const o = ordenes.find(x => x.id === id);
@@ -145,6 +347,7 @@ function abrirBitacora(id, defaultNote = '', isOnlyTraslado = false) {
     }
   }
   
+  resetearFotosBitacoraDraft(null, Boolean(isOnlyTraslado));
   document.getElementById('modal-bitacora-overlay').classList.add('open');
 }
 
@@ -246,6 +449,7 @@ function iniciarReporteDesdeAsignacion(ordenId, bitacoraId) {
   const hrEl = document.getElementById('bitacora-horas-regreso');
   if (hrEl) hrEl.value = b.horas_regreso || '';
   
+  resetearFotosBitacoraDraft(b, b.tipo === 'Traslado');
   const modalOverlay = document.getElementById('modal-bitacora-overlay');
   if (modalOverlay) modalOverlay.classList.add('open');
 }
@@ -309,6 +513,7 @@ function editarBitacora(ordenId, bitacoraId) {
   if (htEl) htEl.value = b.horas_traslado || '';
   const hrEl = document.getElementById('bitacora-horas-regreso');
   if (hrEl) hrEl.value = b.horas_regreso || '';
+  resetearFotosBitacoraDraft(b, b.tipo === 'Traslado');
   const modalOverlay = document.getElementById('modal-bitacora-overlay');
   if (modalOverlay) modalOverlay.classList.add('open');
 }
@@ -443,6 +648,16 @@ async function guardarNotaBitacora() {
 
   const isAdmin = ['superadmin', 'admin'].includes(currentSession.viewMode);
   const isTraslado = document.getElementById('modal-bitacora-title')?.textContent === 'Registrar Traslado de Regreso';
+  const existingBitForType = (window.currentBitacoraEntryId && Array.isArray(o.bitacora))
+    ? o.bitacora.find(x => x.id === window.currentBitacoraEntryId || String(x.id).replace(/^bit-/, '') === String(window.currentBitacoraEntryId).replace(/^bit-/, ''))
+    : null;
+  const draftFotos = (typeof window !== 'undefined' && window._bitacoraFotosDraft) ? window._bitacoraFotosDraft : {};
+  const isTrasladoFotos = isTraslado || Boolean(existingBitForType && existingBitForType.tipo === 'Traslado') || Boolean(draftFotos.isTraslado);
+  const hasFotosUI = Boolean(document.getElementById('grupo-bitacora-fotos'));
+  if (!isTrasladoFotos && hasFotosUI && (!draftFotos.entrada || !draftFotos.salida)) {
+    mostrarNotificacion('Las fotos de Entrada y Salida son obligatorias para guardar la bitácora de servicio.', 'warning');
+    return;
+  }
   let hrsRegCalc = horasRegreso ? parseFloat(horasRegreso) : null;
   if (isTraslado && entrada && salida) {
     const [hE, mE] = entrada.split(':').map(Number);
@@ -582,6 +797,12 @@ async function guardarNotaBitacora() {
       o.bitacora[bIndex].horas_traslado = horasTraslado ? parseFloat(horasTraslado) : null;
       o.bitacora[bIndex].horas_regreso = hrsRegCalc !== null ? hrsRegCalc : (horasRegreso ? parseFloat(horasRegreso) : null);
       o.bitacora[bIndex].realizado = true;
+      if (hasFotosUI || draftFotos.entrada || draftFotos.salida) {
+        o.bitacora[bIndex].fotoEntrada = draftFotos.entrada || null;
+        o.bitacora[bIndex].fotoEntradaMeta = draftFotos.entradaMeta || null;
+        o.bitacora[bIndex].fotoSalida = draftFotos.salida || null;
+        o.bitacora[bIndex].fotoSalidaMeta = draftFotos.salidaMeta || null;
+      }
       actualizarEventoCalendarioDesdeBitacora(o, o.bitacora[bIndex]);
     }
   } else {
@@ -658,7 +879,11 @@ async function guardarNotaBitacora() {
       hora_fin_regreso: bObjRef ? bObjRef.hora_fin_regreso : null,
       horas_traslado: horasTraslado ? parseFloat(horasTraslado) : (bObjRef ? bObjRef.horas_traslado : null),
       horas_regreso: hrsRegCalc !== null ? hrsRegCalc : (horasRegreso ? parseFloat(horasRegreso) : (bObjRef ? bObjRef.horas_regreso : null)),
-      tipo: bObjRef ? bObjRef.tipo : (isTraslado ? 'Traslado' : 'Servicio')
+      tipo: bObjRef ? bObjRef.tipo : (isTraslado ? 'Traslado' : 'Servicio'),
+      fotoEntrada: draftFotos.entrada || (bObjRef ? (bObjRef.fotoEntrada || null) : null),
+      fotoEntradaMeta: draftFotos.entradaMeta || (bObjRef ? (bObjRef.fotoEntradaMeta || null) : null),
+      fotoSalida: draftFotos.salida || (bObjRef ? (bObjRef.fotoSalida || null) : null),
+      fotoSalidaMeta: draftFotos.salidaMeta || (bObjRef ? (bObjRef.fotoSalidaMeta || null) : null)
     };
     o.bitacora.push(nuevaEntrada);
     actualizarEventoCalendarioDesdeBitacora(o, nuevaEntrada);
@@ -741,6 +966,11 @@ async function guardarNotaBitacora() {
 
   var exports = {
     calcularRangoFechasLaboral: calcularRangoFechasLaboral,
+    resetearFotosBitacoraDraft: resetearFotosBitacoraDraft,
+    renderFotosBitacoraPreview: renderFotosBitacoraPreview,
+    limpiarFotoBitacora: limpiarFotoBitacora,
+    procesarFotoBitacoraInput: procesarFotoBitacoraInput,
+    capturarFotoBitacoraCamara: capturarFotoBitacoraCamara,
     abrirBitacora: abrirBitacora,
     iniciarReporteDesdeAsignacion: iniciarReporteDesdeAsignacion,
     editarBitacora: editarBitacora,
@@ -751,6 +981,11 @@ async function guardarNotaBitacora() {
 
   if (typeof window !== "undefined") {
     window.calcularRangoFechasLaboral = calcularRangoFechasLaboral;
+    window.resetearFotosBitacoraDraft = resetearFotosBitacoraDraft;
+    window.renderFotosBitacoraPreview = renderFotosBitacoraPreview;
+    window.limpiarFotoBitacora = limpiarFotoBitacora;
+    window.procesarFotoBitacoraInput = procesarFotoBitacoraInput;
+    window.capturarFotoBitacoraCamara = capturarFotoBitacoraCamara;
     window.abrirBitacora = abrirBitacora;
     window.iniciarReporteDesdeAsignacion = iniciarReporteDesdeAsignacion;
     window.editarBitacora = editarBitacora;

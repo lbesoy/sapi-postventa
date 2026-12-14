@@ -6126,6 +6126,333 @@ console.log('Test 90: Cotizaciones Duales en Tickets (Mano de Obra + Equipos, Mu
   console.log('  ✅ Cotizaciones Duales en Tickets (Mano de Obra + Equipos, Multimoneda, Aditamentos, Storage PDF y Paridad): OK');
 }
 
+// ---------------------------------------------------------------------------
+// Test 91: Marca de Agua EXIF en Fotos de OS + Fotos de Entrada y Salida en Bitácora
+// ---------------------------------------------------------------------------
+console.log('Test 91: Marca de Agua EXIF en Fotos de OS + Fotos de Entrada y Salida en Bitácora');
+{
+  const fs = await import('fs');
+  const path = await import('path');
+  const { JSDOM } = await import('jsdom');
+  const vm = await import('vm');
+
+  const rootDir = path.resolve(process.cwd());
+
+  // 1. Cargar capacitor-bridge.js y probar parser EXIF en Intel (II) y Motorola (MM) + sin EXIF
+  const bridgeSrc = fs.readFileSync(path.join(rootDir, 'capacitor-bridge.js'), 'utf8');
+  const bridgeWin = {};
+  const bridgeCtx = vm.createContext({
+    window: bridgeWin,
+    console,
+    Date,
+    Math,
+    ArrayBuffer,
+    DataView,
+    Uint8Array,
+    atob,
+    btoa,
+    Blob,
+    Promise,
+    setTimeout,
+    clearTimeout
+  });
+  vm.runInContext(bridgeSrc, bridgeCtx);
+
+  assert.equal(typeof bridgeWin.parsearExifFechaDeArrayBuffer, 'function', 'capacitor-bridge debe exponer parsearExifFechaDeArrayBuffer');
+  assert.equal(typeof bridgeWin.dibujarMarcaDeAguaEnCanvas, 'function', 'capacitor-bridge debe exponer dibujarMarcaDeAguaEnCanvas');
+  assert.equal(typeof bridgeWin.procesarFotoConMarcaDeAgua, 'function', 'capacitor-bridge debe exponer procesarFotoConMarcaDeAgua');
+
+  // Helper: construir JPEG mínimo válido con APP1 EXIF DateTimeOriginal (0x9003) en Little-Endian o Big-Endian
+  function buildSyntheticExifJpeg(dateStr, littleEndian) {
+    // Estructura TIFF dentro de APP1:
+    // Header TIFF (8 bytes): 'II'/'MM', 42, offset IFD0 = 8
+    // IFD0 (offset 8): 1 entrada (ExifIFDPointer 0x8769 -> offset 26) + 4 bytes nextIFD = 2 + 12 + 4 = 18 bytes (termina en 26)
+    // ExifIFD (offset 26): 1 entrada (DateTimeOriginal 0x9003, ASCII type 2, count 20, offset 44) + 4 bytes nextIFD = 18 bytes (termina en 44)
+    // Value (offset 44): "YYYY:MM:DD HH:MM:SS\0" (20 bytes) -> total TIFF = 64 bytes
+    const tiffLen = 64;
+    const app1PayloadLen = 6 + tiffLen; // "Exif\0\0" + TIFF
+    const totalLen = 2 + 2 + 2 + app1PayloadLen + 2; // SOI + APP1 marker + length + payload + EOI
+    const buf = new ArrayBuffer(totalLen);
+    const dv = new DataView(buf);
+    const u8 = new Uint8Array(buf);
+
+    // SOI
+    dv.setUint16(0, 0xFFD8, false);
+    // APP1 marker + length (length includes its own 2 bytes)
+    dv.setUint16(2, 0xFFE1, false);
+    dv.setUint16(4, app1PayloadLen + 2, false);
+    // "Exif\0\0"
+    u8.set([0x45, 0x78, 0x69, 0x66, 0x00, 0x00], 6);
+
+    const t = 12; // tiffStart
+    // Byte order
+    u8[t] = littleEndian ? 0x49 : 0x4D;
+    u8[t + 1] = littleEndian ? 0x49 : 0x4D;
+    dv.setUint16(t + 2, 0x002A, littleEndian);
+    dv.setUint32(t + 4, 8, littleEndian);
+
+    // IFD0 at t + 8
+    dv.setUint16(t + 8, 1, littleEndian); // 1 entry
+    dv.setUint16(t + 10, 0x8769, littleEndian); // ExifIFDPointer
+    dv.setUint16(t + 12, 4, littleEndian); // LONG
+    dv.setUint32(t + 14, 1, littleEndian);
+    dv.setUint32(t + 18, 26, littleEndian); // offset to ExifIFD
+    dv.setUint32(t + 22, 0, littleEndian);
+
+    // ExifIFD at t + 26
+    dv.setUint16(t + 26, 1, littleEndian); // 1 entry
+    dv.setUint16(t + 28, 0x9003, littleEndian); // DateTimeOriginal
+    dv.setUint16(t + 30, 2, littleEndian); // ASCII
+    dv.setUint32(t + 32, 20, littleEndian);
+    dv.setUint32(t + 36, 44, littleEndian); // offset to string
+    dv.setUint32(t + 40, 0, littleEndian);
+
+    // ASCII string at t + 44
+    for (let i = 0; i < dateStr.length && i < 19; i++) {
+      u8[t + 44 + i] = dateStr.charCodeAt(i);
+    }
+    u8[t + 44 + 19] = 0;
+
+    // EOI
+    dv.setUint16(totalLen - 2, 0xFFD9, false);
+    return buf;
+  }
+
+  const exifII = bridgeWin.parsearExifFechaDeArrayBuffer(buildSyntheticExifJpeg('2026:12:09 09:45:12', true));
+  assert.equal(exifII.tieneExif, true, 'Parser EXIF debe detectar DateTimeOriginal en Intel Little-Endian (II)');
+  assert.equal(exifII.fechaDisplay, '09/12/2026 09:45:12', 'Parser EXIF (II) debe formatear DD/MM/YYYY HH:MM:SS');
+  assert.equal(exifII.fechaISO, '2026-12-09T09:45:12', 'Parser EXIF (II) debe devolver fechaISO exacta');
+  assert.equal(exifII.fuenteTag, 'DateTimeOriginal', 'Parser EXIF (II) debe identificar tag DateTimeOriginal');
+
+  const exifMM = bridgeWin.parsearExifFechaDeArrayBuffer(buildSyntheticExifJpeg('2026:07:15 14:22:08', false));
+  assert.equal(exifMM.tieneExif, true, 'Parser EXIF debe detectar DateTimeOriginal en Motorola Big-Endian (MM)');
+  assert.equal(exifMM.fechaDisplay, '15/07/2026 14:22:08', 'Parser EXIF (MM) debe formatear DD/MM/YYYY HH:MM:SS');
+  assert.equal(exifMM.fechaISO, '2026-07-15T14:22:08', 'Parser EXIF (MM) debe devolver fechaISO exacta');
+
+  const noExifBuf = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]).buffer; // PNG sin EXIF
+  const parsedNoExif = bridgeWin.parsearExifFechaDeArrayBuffer(noExifBuf);
+  assert.equal(parsedNoExif.tieneExif, false, 'Parser EXIF debe devolver tieneExif=false para imágenes sin EXIF');
+
+  // 2. Probar dibujo de marca de agua en canvas (EXIF verde vs Sin EXIF ámbar)
+  const stampedTexts = [];
+  const fillStylesUsed = [];
+  const mockCtx = {
+    font: '',
+    fillStyle: '',
+    strokeStyle: '',
+    lineWidth: 1,
+    textBaseline: '',
+    textAlign: '',
+    save() {},
+    restore() {},
+    measureText(txt) { return { width: String(txt).length * 9 }; },
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    arc() {},
+    fill() { fillStylesUsed.push(this.fillStyle); },
+    stroke() {},
+    fillText(txt) { stampedTexts.push(txt); }
+  };
+  bridgeWin.dibujarMarcaDeAguaEnCanvas(mockCtx, 1200, 900, 'Entrada · 09/12/2026 09:45:12 (EXIF)', true);
+  assert.equal(stampedTexts[0], 'Entrada · 09/12/2026 09:45:12 (EXIF)', 'Canvas debe estampar el texto exacto de la marca de agua');
+  assert.ok(fillStylesUsed.includes('#22c55e'), 'Marca de agua con EXIF/Cámara debe usar indicador verde #22c55e');
+
+  fillStylesUsed.length = 0;
+  bridgeWin.dibujarMarcaDeAguaEnCanvas(mockCtx, 1200, 900, 'Fin · 09/12/2026 10:00:00 (Sin EXIF)', false);
+  assert.ok(fillStylesUsed.includes('#f59e0b'), 'Marca de agua sin EXIF debe usar indicador ámbar #f59e0b');
+
+  // 3. Probar validación obligatoria y persistencia de fotos Entrada/Salida en Bitácora (Servicio vs Traslado)
+  const bitDom = new JSDOM(`<!doctype html><html><body>
+    <div id="modal-bitacora-overlay">
+      <h3 id="modal-bitacora-title">Registrar Avance Diario</h3>
+      <input id="bitacora-fecha" value="" />
+      <input id="bitacora-entrada" value="08:00" />
+      <input id="bitacora-salida" value="16:00" />
+      <input id="bitacora-horas-traslado" value="1" />
+      <input id="bitacora-horas-regreso" value="1" />
+      <textarea id="bitacora-nota">Mantenimiento preventivo completado</textarea>
+      <div id="grupo-bitacora-fotos">
+        <span id="bitacora-fotos-badge"></span>
+        <div id="bitacora-foto-entrada-preview"></div>
+        <div id="bitacora-foto-entrada-meta"></div>
+        <div id="bitacora-foto-salida-preview"></div>
+        <div id="bitacora-foto-salida-meta"></div>
+      </div>
+    </div>
+  </body></html>`, { url: 'http://localhost/' });
+
+  const prevDoc91 = globalThis.document;
+  const prevWin91 = globalThis.window;
+  const prevLS91 = globalThis.localStorage;
+  try {
+    globalThis.document = bitDom.window.document;
+    globalThis.window = bitDom.window;
+    globalThis.localStorage = bitDom.window.localStorage;
+
+    const toasts91 = [];
+    const ordTest91 = { id: 'os-test-91', folio: 'OS-91', cliente: 'ACME', estado: 'En Proceso', fecha: '2026-12-09T12:00:00.000Z', bitacora: [] };
+    globalThis.ordenes = [ordTest91];
+    globalThis.currentSession = { viewMode: 'admin', userId: 'u-admin', nombre: 'Admin Test' };
+    globalThis.usuarios = [{ id: 'u-admin', nombre: 'Admin Test' }];
+    globalThis.mostrarNotificacion = (msg, type) => toasts91.push({ msg, type });
+    globalThis.calcularEstadoOrden = () => 'En Proceso';
+    globalThis.safeSetJSON = (k, v) => bitDom.window.localStorage.setItem(k, JSON.stringify(v));
+    globalThis.verDetalle = () => {};
+    globalThis.renderTabla = () => {};
+    globalThis.renderCalendario = () => {};
+    bitDom.window.ordenes = globalThis.ordenes;
+
+    const bitMod = await import('../src/modules/ordenes_bitacora.js');
+
+    // 3a. Bitácora de servicio SIN fotos debe bloquearse
+    bitMod.abrirBitacora('os-test-91', '', false);
+    bitDom.window.document.getElementById('bitacora-fecha').value = '2026-12-09';
+    bitDom.window.document.getElementById('bitacora-entrada').value = '08:00';
+    bitDom.window.document.getElementById('bitacora-salida').value = '16:00';
+    bitDom.window.document.getElementById('bitacora-nota').value = 'Servicio sin fotos';
+    await bitMod.guardarNotaBitacora();
+    assert.equal(ordTest91.bitacora.length, 0, 'Bitácora de servicio sin fotos de Entrada y Salida NO debe guardarse');
+    assert.ok(toasts91.some(t => t.type === 'warning' && t.msg.includes('Entrada y Salida')), 'Debe mostrar alerta de fotos obligatorias');
+
+    // 3b. Bitácora de TRASLADO sin fotos SÍ debe permitirse (opcionales en traslados)
+    toasts91.length = 0;
+    bitMod.abrirBitacora('os-test-91', 'Traslado de regreso a base', true);
+    bitDom.window.document.getElementById('bitacora-fecha').value = '2026-12-09';
+    bitDom.window.document.getElementById('bitacora-entrada').value = '17:00';
+    bitDom.window.document.getElementById('bitacora-salida').value = '18:30';
+    await bitMod.guardarNotaBitacora();
+    assert.equal(ordTest91.bitacora.length, 1, 'Bitácora de traslado sin fotos SÍ debe guardarse');
+    assert.equal(ordTest91.bitacora[0].tipo, 'Traslado', 'Entrada guardada debe ser tipo Traslado');
+
+    // 3c. Bitácora de SERVICIO CON fotos Entrada y Salida + metadata EXIF SÍ debe guardarse y persistir los 4 campos
+    bitMod.abrirBitacora('os-test-91', '', false);
+    bitDom.window.document.getElementById('bitacora-fecha').value = '2026-12-09';
+    bitDom.window.document.getElementById('bitacora-entrada').value = '08:00';
+    bitDom.window.document.getElementById('bitacora-salida').value = '16:00';
+    bitDom.window.document.getElementById('bitacora-nota').value = 'Servicio completado con evidencia fotográfica';
+    bitDom.window._bitacoraFotosDraft = {
+      entrada: 'https://storage.test/ordenes/os-test-91/entrada.jpg',
+      entradaMeta: { fechaFoto: '09/12/2026 08:01:10', origen: 'camara_exif', origenBadge: 'Cámara · EXIF', tieneExif: true },
+      salida: 'https://storage.test/ordenes/os-test-91/salida.jpg',
+      salidaMeta: { fechaFoto: '09/12/2026 16:02:05', origen: 'exif', origenBadge: 'EXIF', tieneExif: true },
+      isTraslado: false
+    };
+    await bitMod.guardarNotaBitacora();
+    assert.equal(ordTest91.bitacora.length, 2, 'Bitácora de servicio con ambas fotos debe guardarse');
+    const savedServ = ordTest91.bitacora[1];
+    assert.equal(savedServ.fotoEntrada, 'https://storage.test/ordenes/os-test-91/entrada.jpg', 'Debe persistir fotoEntrada');
+    assert.equal(savedServ.fotoSalida, 'https://storage.test/ordenes/os-test-91/salida.jpg', 'Debe persistir fotoSalida');
+    assert.equal(savedServ.fotoEntradaMeta?.origenBadge, 'Cámara · EXIF', 'Debe persistir fotoEntradaMeta');
+    assert.equal(savedServ.fotoSalidaMeta?.fechaFoto, '09/12/2026 16:02:05', 'Debe persistir fotoSalidaMeta');
+  } finally {
+    globalThis.document = prevDoc91;
+    globalThis.window = prevWin91;
+    globalThis.localStorage = prevLS91;
+  }
+
+  // 4. Probar mergeEvidencias (preservación de metadata EXIF) + rowToBitacoraEntry (tags de fotos) + syncOrdenMediaDirecta
+  const mergedEv91 = mergeEvidencias(
+    {
+      fotoInicio: 'https://cdn/inicio.jpg',
+      adicionales: ['https://cdn/a1.jpg'],
+      metadata: {
+        fotoInicio: { fechaFoto: '09/12/2026 08:00:00', origenBadge: 'EXIF' },
+        adicionales: { 'https://cdn/a1.jpg': { fechaFoto: '09/12/2026 09:00:00', origenBadge: 'Cámara' } }
+      }
+    },
+    {
+      fotoFin: 'https://cdn/fin.jpg',
+      adicionales: ['https://cdn/a2.jpg'],
+      metadata: {
+        fotoFin: { fechaFoto: '09/12/2026 17:00:00', origenBadge: 'Sin EXIF' },
+        adicionales: { 'https://cdn/a2.jpg': { fechaFoto: '09/12/2026 10:00:00', origenBadge: 'EXIF' } }
+      }
+    }
+  );
+  assert.equal(mergedEv91.metadata?.fotoInicio?.origenBadge, 'EXIF', 'mergeEvidencias debe preservar metadata.fotoInicio');
+  assert.equal(mergedEv91.metadata?.fotoFin?.origenBadge, 'Sin EXIF', 'mergeEvidencias debe preservar metadata.fotoFin de source');
+  assert.equal(mergedEv91.metadata?.adicionales?.['https://cdn/a1.jpg']?.origenBadge, 'Cámara', 'mergeEvidencias debe preservar metadata de adicionales target');
+  assert.equal(mergedEv91.metadata?.adicionales?.['https://cdn/a2.jpg']?.origenBadge, 'EXIF', 'mergeEvidencias debe preservar metadata de adicionales source');
+
+  // Verificar rowToBitacoraEntry y syncOrdenMediaDirecta en supabaseSync.js
+  const supaSrc91 = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+  assert.ok(supaSrc91.includes('[FotoEntrada: ') && supaSrc91.includes('[FotoSalida: '), 'supabaseSync.js debe serializar y parsear FotoEntrada/FotoSalida en orden_bitacora');
+  assert.ok(supaSrc91.includes('bitacora[${i}].fotoEntrada') && supaSrc91.includes('bitacora[${i}].fotoSalida'), 'syncOrdenMediaDirecta debe subir fotos base64 de bitácora a Storage y rastrear fallos');
+
+  // 5. Verificar paridad root vs src/modules y HTML compilado
+  const bridgeModSrc = fs.readFileSync(path.join(rootDir, 'src/modules/capacitor-bridge.js'), 'utf8');
+  const odRoot = fs.readFileSync(path.join(rootDir, 'ordenes_detalle.js'), 'utf8');
+  const odModSrc = fs.readFileSync(path.join(rootDir, 'src/modules/ordenes_detalle.js'), 'utf8');
+  const obRoot = fs.readFileSync(path.join(rootDir, 'ordenes_bitacora.js'), 'utf8');
+  const obModSrc = fs.readFileSync(path.join(rootDir, 'src/modules/ordenes_bitacora.js'), 'utf8');
+  const indexHtml91 = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+
+  for (const [label, src] of [['root', bridgeSrc], ['src/modules', bridgeModSrc]]) {
+    assert.ok(src.includes('function parsearExifFechaDeArrayBuffer'), `${label} capacitor-bridge.js debe incluir parsearExifFechaDeArrayBuffer`);
+    assert.ok(src.includes('function procesarFotoConMarcaDeAgua'), `${label} capacitor-bridge.js debe incluir procesarFotoConMarcaDeAgua`);
+  }
+  for (const [label, src] of [['root', odRoot], ['src/modules', odModSrc]]) {
+    assert.ok(src.includes('procesarFotoConMarcaDeAgua') && src.includes("etiqueta: 'Refacción'"), `${label} ordenes_detalle.js debe aplicar marca de agua a evidencias y refacciones`);
+    assert.ok(src.includes('b.fotoEntrada') && src.includes('b.fotoSalida'), `${label} ordenes_detalle.js debe renderizar fotos de Entrada y Salida en bitácora`);
+  }
+  for (const [label, src] of [['root', obRoot], ['src/modules', obModSrc]]) {
+    assert.ok(src.includes('function procesarFotoBitacoraInput') && src.includes('function capturarFotoBitacoraCamara'), `${label} ordenes_bitacora.js debe incluir captura/carga con marca de agua`);
+    assert.ok(src.includes('Las fotos de Entrada y Salida son obligatorias'), `${label} ordenes_bitacora.js debe exigir fotos en bitácora de servicio`);
+  }
+  assert.ok(indexHtml91.includes('id="grupo-bitacora-fotos"') && indexHtml91.includes('id="bitacora-foto-entrada-file"') && indexHtml91.includes('id="bitacora-foto-salida-file"'), 'index.html compilado debe incluir inputs de Foto de Entrada y Salida en modal de bitácora');
+
+  console.log('  ✅ Marca de Agua EXIF en Fotos de OS + Fotos de Entrada y Salida en Bitácora: OK');
+}
+
+// ---------------------------------------------------------------------------
+// Test 92: Blindaje de Login Móvil (Anti-Congelamiento, IndexedDB Failsafe, CSS & PTR)
+// ---------------------------------------------------------------------------
+console.log('Test 92: Blindaje de Login Móvil (Anti-Congelamiento, IndexedDB Failsafe, CSS & PTR)');
+{
+  const fs = await import('fs');
+  const path = await import('path');
+  const rootDir = path.resolve(process.cwd());
+
+  const bridgeRoot = fs.readFileSync(path.join(rootDir, 'localstorage-bridge.js'), 'utf8');
+  const bridgeMod = fs.readFileSync(path.join(rootDir, 'src/storage/bridge.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(rootDir, 'app.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(rootDir, 'style.css'), 'utf8');
+  const capRoot = fs.readFileSync(path.join(rootDir, 'capacitor-bridge.js'), 'utf8');
+  const capMod = fs.readFileSync(path.join(rootDir, 'src/modules/capacitor-bridge.js'), 'utf8');
+  const htmlSrc = fs.readFileSync(path.join(rootDir, 'index.html'), 'utf8');
+
+  // 1. IndexedDB bridge tiene timeout de seguridad y manejo de onblocked (nunca traba la carga de scripts en móvil)
+  for (const [label, src] of [['localstorage-bridge.js', bridgeRoot], ['src/storage/bridge.js', bridgeMod]]) {
+    assert.ok(src.includes('req.onblocked'), `${label} debe manejar req.onblocked`);
+    assert.ok(src.includes('Timeout abriendo SapiOfflineDB') && src.includes('Timeout inicializando caché local'), `${label} debe incluir timeouts de seguridad`);
+  }
+
+  // 2. app.js difiere los renders pesados hasta después del login
+  assert.ok(appSrc.includes('function inicializarVistasPostLogin()'), 'app.js debe definir inicializarVistasPostLogin()');
+  assert.ok(appSrc.includes('lucide.createIcons({ root: loginEl })'), 'app.js debe acotar el escaneo de íconos al login cuando no hay sesión');
+  assert.ok(appSrc.includes('if (hasSavedSession) {\n    inicializarVistasPostLogin();'), 'inicializarApp debe omitir renders pesados cuando no hay sesión');
+
+  // 3. CSS protege capas táctiles y teclado móvil del login
+  assert.ok(cssSrc.includes('position: fixed; inset: 0; z-index: 15000;'), '.login-screen debe estar por encima del dock móvil (z-index >= 15000)');
+  assert.ok(cssSrc.includes('.login-bg-grid {\n  position: fixed; inset: 0; z-index: 0;\n  pointer-events: none;'), '.login-bg-grid debe tener pointer-events: none');
+  assert.ok(cssSrc.includes('user-select: text !important;') && cssSrc.includes('font-size: 16px !important;'), 'Inputs del login móvil deben permitir selección de texto y usar 16px');
+
+  // 4. Pull-To-Refresh ignora el login y los inputs interactivos en root y src/modules
+  for (const [label, src] of [['root', capRoot], ['src/modules', capMod]]) {
+    assert.ok(src.includes('function isInteractiveTouchTarget') && src.includes('#login-screen'), `${label} capacitor-bridge.js debe ignorar toques en login e inputs en PTR`);
+  }
+
+  // 5. index.html compilado protege contra recarga en bucle y acota lucide en login
+  assert.ok(htmlSrc.includes('sapi_ver_reloaded') && htmlSrc.includes('hadOldSw'), 'index.html debe evitar recarga en bucle en navegadores móviles sin SW previo');
+  assert.ok(htmlSrc.includes('autocomplete="username"') && htmlSrc.includes('pointer-events:none;'), 'index.html debe incluir autocomplete y pointer-events:none en íconos de login');
+  assert.ok(htmlSrc.includes('lucide.createIcons({ root: loginEl })'), 'index.html debe acotar lucide.createIcons al login cuando está visible');
+
+  console.log('  ✅ Blindaje de Login Móvil (Anti-Congelamiento, IndexedDB Failsafe, CSS & PTR): OK');
+}
+
 console.log('\n🎉 ¡TODAS LAS PRUEBAS DE MÓDULOS PASARON CON ÉXITO (100%)!\n');
 process.exit(0);
 

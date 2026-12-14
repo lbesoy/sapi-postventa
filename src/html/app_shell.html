@@ -11,7 +11,7 @@
       }
     } catch(e) {}
   </script>
-  <script src="localstorage-bridge.js?v=3"></script>
+  <script src="localstorage-bridge.js?v=4"></script>
   <script>
 
     window.onerror = function(message, source, lineno, colno, error) {
@@ -54,28 +54,36 @@
       }
     } else if (typeof window !== 'undefined') {
       // Control de versión automático para invalidar Service Workers y caché en Vercel/Producción
-      const currentAppVer = '1.3.341';
-      const lastAppVer = localStorage.getItem('sapi_app_version');
-      if (lastAppVer !== currentAppVer) {
-        localStorage.setItem('sapi_app_version', currentAppVer);
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistrations().then(function(registrations) {
-            for (var i = 0; i < registrations.length; i++) {
-              registrations[i].unregister();
-            }
-            if ('caches' in window) {
-              caches.keys().then(function(names) {
-                return Promise.all(names.map(function(name) { return caches.delete(name); }));
-              }).then(function() {
-                console.log('[Version] Cache y Service Worker purgados por actualización a ' + currentAppVer);
-                window.location.reload();
-              });
-            } else {
-              window.location.reload();
-            }
-          });
+      try {
+        const currentAppVer = '1.3.341';
+        const lastAppVer = localStorage.getItem('sapi_app_version');
+        const alreadyReloaded = (typeof sessionStorage !== 'undefined') && sessionStorage.getItem('sapi_ver_reloaded') === currentAppVer;
+        if (lastAppVer !== currentAppVer && !alreadyReloaded) {
+          try { localStorage.setItem('sapi_app_version', currentAppVer); } catch (eLs) {}
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(registrations) {
+              var hadOldSw = Array.isArray(registrations) && registrations.length > 0;
+              for (var i = 0; i < registrations.length; i++) {
+                registrations[i].unregister();
+              }
+              var finishCleanup = function() {
+                if (hadOldSw) {
+                  try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('sapi_ver_reloaded', currentAppVer); } catch (eSs) {}
+                  console.log('[Version] Cache y Service Worker purgados por actualización a ' + currentAppVer);
+                  window.location.reload();
+                }
+              };
+              if ('caches' in window) {
+                caches.keys().then(function(names) {
+                  return Promise.all(names.map(function(name) { return caches.delete(name); }));
+                }).then(finishCleanup).catch(finishCleanup);
+              } else {
+                finishCleanup();
+              }
+            }).catch(function() {});
+          }
         }
-      }
+      } catch (eVer) {}
     }
   </script>
   <meta charset="UTF-8" />
@@ -94,7 +102,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
   <link rel="stylesheet" href="theme-base.css?v=2" />
-  <link rel="stylesheet" href="style.css?v=64" />
+  <link rel="stylesheet" href="style.css?v=65" />
   <!-- PWA & Mobile Web App Capabilities -->
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="logo_transparent.png" type="image/png" />
@@ -103,7 +111,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="sapi postventa" />
+  <meta name="apple-mobile-web-app-title" content="EuroRep" />
 </head>
 
 <body>
@@ -257,17 +265,17 @@
             <label>Correo electrónico o Teléfono</label>
             <div style="position:relative;">
               <i data-lucide="user"
-                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);"></i>
+                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);pointer-events:none;"></i>
               <input type="text" id="login-email" placeholder="usuario@eurorep.mx o 5512345678"
-                style="padding-left:2.5rem;" autocapitalize="none" autocorrect="off" spellcheck="false" required />
+                style="padding-left:2.5rem;" autocomplete="username" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" required />
             </div>
           </div>
           <div class="form-group">
             <label>Contraseña</label>
             <div style="position:relative;">
               <i data-lucide="lock"
-                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);"></i>
-              <input type="password" id="login-password" placeholder="••••••••" style="padding-left:2.5rem;" required />
+                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);pointer-events:none;"></i>
+              <input type="password" id="login-password" placeholder="••••••••" style="padding-left:2.5rem;" autocomplete="current-password" required />
             </div>
           </div>
           <div id="login-error" class="pin-error" style="text-align:left;margin-top:0.25rem;"></div>
@@ -1040,7 +1048,7 @@
         "tickets_form.js?v=436",
         "tickets_detalle.js?v=441",
         "app_migrations.js?v=436",
-        "app.js?v=437",
+        "app.js?v=438",
         "dashboard.js?v=2",
         "juntas.js?v=3",
         "usuarios.js?v=1",
@@ -1067,18 +1075,28 @@
         "servicios_no_preventivos.js?v=1",
         "levantamientos.js?v=306",
         "tecnicos_reporte.js?v=303",
-        "capacitor-bridge.js?v=1"
+        "capacitor-bridge.js?v=2"
       ];
       // Descargar todos los scripts en paralelo (HTTP/2) pero ejecutar en estricto orden con async=false
       var remaining = scripts.length;
       function onScriptDone() {
         remaining--;
         if (remaining <= 0) {
-          if (typeof lucide !== 'undefined') lucide.createIcons();
-          if (typeof window.actualizarTodosLosBadges === 'function') {
+          var loginEl = document.getElementById('login-screen');
+          var isOnLogin = loginEl && !loginEl.classList.contains('hidden');
+          if (typeof lucide !== 'undefined') {
+            try {
+              if (isOnLogin) {
+                lucide.createIcons({ root: loginEl });
+              } else {
+                lucide.createIcons();
+              }
+            } catch (eL) {}
+          }
+          if (!isOnLogin && typeof window.actualizarTodosLosBadges === 'function') {
             try { window.actualizarTodosLosBadges(); } catch (eB) { console.warn('[App] Error actualizando badges post-carga:', eB); }
           }
-          if (window._pendingJuntaRender && typeof window.poblarFiltrosJuntaSelectores === 'function' && typeof window.renderJuntaRevision === 'function') {
+          if (!isOnLogin && window._pendingJuntaRender && typeof window.poblarFiltrosJuntaSelectores === 'function' && typeof window.renderJuntaRevision === 'function') {
             window._pendingJuntaRender = false;
             try {
               window.poblarFiltrosJuntaSelectores();

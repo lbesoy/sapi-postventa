@@ -1599,11 +1599,31 @@ function mergeEvidencias(target, source, excludedUrls = []) {
   if (Array.isArray(t.adicionales)) t.adicionales.forEach(addAdicional);
   if (Array.isArray(s.adicionales)) s.adicionales.forEach(addAdicional);
 
-  return {
+  const mergedAdicMeta = {
+    ...(s.metadata && s.metadata.adicionales && typeof s.metadata.adicionales === 'object' ? s.metadata.adicionales : {}),
+    ...(t.metadata && t.metadata.adicionales && typeof t.metadata.adicionales === 'object' ? t.metadata.adicionales : {})
+  };
+  excludeSet.forEach(exUrl => {
+    if (exUrl && Object.prototype.hasOwnProperty.call(mergedAdicMeta, exUrl)) {
+      delete mergedAdicMeta[exUrl];
+    }
+  });
+  const mergedMeta = {};
+  const metaInicio = (t.metadata && t.metadata.fotoInicio) || (s.metadata && s.metadata.fotoInicio) || null;
+  const metaFin = (t.metadata && t.metadata.fotoFin) || (s.metadata && s.metadata.fotoFin) || null;
+  if (fotoInicio && metaInicio) mergedMeta.fotoInicio = metaInicio;
+  if (fotoFin && metaFin) mergedMeta.fotoFin = metaFin;
+  if (Object.keys(mergedAdicMeta).length > 0) mergedMeta.adicionales = mergedAdicMeta;
+
+  const result = {
     fotoInicio,
     fotoFin,
     adicionales: adicionalesList
   };
+  if (Object.keys(mergedMeta).length > 0) {
+    result.metadata = mergedMeta;
+  }
+  return result;
 }
 window.mergeEvidencias = mergeEvidencias;
 
@@ -1876,6 +1896,10 @@ function rowToBitacoraEntry(b) {
   let programadoSalida = b.programado_salida || null;
   let desviacion = b.desviacion || null;
   let asignadoPorName = b.asignado_por || null;
+  let fotoEntrada = b.foto_entrada || b.fotoEntrada || null;
+  let fotoSalida = b.foto_salida || b.fotoSalida || null;
+  let fotoEntradaMeta = b.foto_entrada_meta || b.fotoEntradaMeta || null;
+  let fotoSalidaMeta = b.foto_salida_meta || b.fotoSalidaMeta || null;
 
   if (nota.includes('[Realizado: ')) {
     const match = nota.match(/(?:\r?\n|^)\[Realizado: (.*?)\]/);
@@ -1921,6 +1945,42 @@ function rowToBitacoraEntry(b) {
     }
   }
 
+  if (nota.includes('[FotoEntrada: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[FotoEntrada: ([^\]]+)\]/);
+    if (match) {
+      if (!fotoEntrada) fotoEntrada = match[1].trim();
+      nota = nota.replace(/(?:\r?\n|^)\[FotoEntrada: [^\]]+\]/g, '');
+    }
+  }
+
+  if (nota.includes('[FotoSalida: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[FotoSalida: ([^\]]+)\]/);
+    if (match) {
+      if (!fotoSalida) fotoSalida = match[1].trim();
+      nota = nota.replace(/(?:\r?\n|^)\[FotoSalida: [^\]]+\]/g, '');
+    }
+  }
+
+  if (nota.includes('[FotoEntradaMeta: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[FotoEntradaMeta: (\{[^\r\n]*\})\]/);
+    if (match) {
+      if (!fotoEntradaMeta) {
+        try { fotoEntradaMeta = JSON.parse(match[1]); } catch (_) {}
+      }
+      nota = nota.replace(/(?:\r?\n|^)\[FotoEntradaMeta: \{[^\r\n]*\}\]/g, '');
+    }
+  }
+
+  if (nota.includes('[FotoSalidaMeta: ')) {
+    const match = nota.match(/(?:\r?\n|^)\[FotoSalidaMeta: (\{[^\r\n]*\})\]/);
+    if (match) {
+      if (!fotoSalidaMeta) {
+        try { fotoSalidaMeta = JSON.parse(match[1]); } catch (_) {}
+      }
+      nota = nota.replace(/(?:\r?\n|^)\[FotoSalidaMeta: \{[^\r\n]*\}\]/g, '');
+    }
+  }
+
   // Solo promover a realizado si había desviación real reportada o si el booleano no venía explícito en false
   if (realizado === false && nota) {
     const notaLimpia = nota.replace(/(?:\r?\n|^)\[.*?\]/g, '').trim();
@@ -1948,7 +2008,11 @@ function rowToBitacoraEntry(b) {
     programadoEntrada: programadoEntrada,
     programadoSalida: programadoSalida,
     desviacion: desviacion,
-    asignadoPorName: asignadoPorName
+    asignadoPorName: asignadoPorName,
+    fotoEntrada: fotoEntrada || null,
+    fotoEntradaMeta: fotoEntradaMeta || null,
+    fotoSalida: fotoSalida || null,
+    fotoSalidaMeta: fotoSalidaMeta || null
   };
 }
 window.rowToBitacoraEntry = rowToBitacoraEntry;
@@ -2198,7 +2262,11 @@ async function syncOrdenMediaDirecta(item) {
         (typeof item.evidencias.fotoFin === 'string' && item.evidencias.fotoFin.startsWith('data:')) ||
         (Array.isArray(item.evidencias.adicionales) && item.evidencias.adicionales.some(u => typeof u === 'string' && u.startsWith('data:')))
       )) ||
-      (Array.isArray(item.ref_utilizadas) && item.ref_utilizadas.some(r => r && typeof r.fotoUrl === 'string' && r.fotoUrl.startsWith('data:')));
+      (Array.isArray(item.ref_utilizadas) && item.ref_utilizadas.some(r => r && typeof r.fotoUrl === 'string' && r.fotoUrl.startsWith('data:'))) ||
+      (Array.isArray(item.bitacora) && item.bitacora.some(b => b && (
+        (typeof b.fotoEntrada === 'string' && b.fotoEntrada.startsWith('data:')) ||
+        (typeof b.fotoSalida === 'string' && b.fotoSalida.startsWith('data:'))
+      )));
     return { ok: !hasPendingData, updatedAny: false, failedFields: hasPendingData ? ['uploadBase64ToStorage'] : [] };
   }
 
@@ -2318,6 +2386,44 @@ async function syncOrdenMediaDirecta(item) {
     }
   }
 
+  // 5. Fotografías de Entrada y Salida de Bitácora guardadas offline como data:
+  if (Array.isArray(item.bitacora) && item.bitacora.length > 0) {
+    for (let i = 0; i < item.bitacora.length; i++) {
+      const bit = item.bitacora[i];
+      if (!bit) continue;
+      if (typeof bit.fotoEntrada === 'string' && bit.fotoEntrada.startsWith('data:')) {
+        try {
+          const fileName = `bitacora_entrada_${ordId}_${i}_${Date.now()}.jpg`;
+          const publicUrl = await window.uploadBase64ToStorage(bit.fotoEntrada, 'evidencias', `ordenes/${ordId}/${fileName}`);
+          if (publicUrl) {
+            bit.fotoEntrada = publicUrl;
+            updatedAny = true;
+          } else {
+            failedFields.push(`bitacora[${i}].fotoEntrada`);
+          }
+        } catch (stErr) {
+          console.error('[Storage] Error subiendo foto de entrada de bitácora:', stErr);
+          failedFields.push(`bitacora[${i}].fotoEntrada`);
+        }
+      }
+      if (typeof bit.fotoSalida === 'string' && bit.fotoSalida.startsWith('data:')) {
+        try {
+          const fileName = `bitacora_salida_${ordId}_${i}_${Date.now()}.jpg`;
+          const publicUrl = await window.uploadBase64ToStorage(bit.fotoSalida, 'evidencias', `ordenes/${ordId}/${fileName}`);
+          if (publicUrl) {
+            bit.fotoSalida = publicUrl;
+            updatedAny = true;
+          } else {
+            failedFields.push(`bitacora[${i}].fotoSalida`);
+          }
+        } catch (stErr) {
+          console.error('[Storage] Error subiendo foto de salida de bitácora:', stErr);
+          failedFields.push(`bitacora[${i}].fotoSalida`);
+        }
+      }
+    }
+  }
+
   // Persistir en localStorage y memoria cualquier URL que sí se haya subido
   if (updatedAny) {
     try {
@@ -2336,6 +2442,9 @@ async function syncOrdenMediaDirecta(item) {
         if (Array.isArray(item.ref_utilizadas)) {
           localOrd[idx].ref_utilizadas = item.ref_utilizadas;
         }
+        if (Array.isArray(item.bitacora)) {
+          localOrd[idx].bitacora = item.bitacora;
+        }
         localStorage.setItem('sapi_ordenes', JSON.stringify(localOrd));
       }
     } catch (eLoc) {}
@@ -2348,6 +2457,7 @@ async function syncOrdenMediaDirecta(item) {
           if (item.evidencias) memList[mIdx].evidencias = { ...(memList[mIdx].evidencias || {}), ...item.evidencias };
           if (item.cierre_papel_pdf && !String(item.cierre_papel_pdf).startsWith('data:')) memList[mIdx].cierre_papel_pdf = item.cierre_papel_pdf;
           if (Array.isArray(item.ref_utilizadas)) memList[mIdx].ref_utilizadas = item.ref_utilizadas;
+          if (Array.isArray(item.bitacora)) memList[mIdx].bitacora = item.bitacora;
         }
       }
     } catch (eMem) {}
@@ -2892,6 +3002,18 @@ async function _executePushToSupabase(tabla, item, options = {}) {
           }
           if (b.asignadoPorName) {
             dbNota += `\n[AsignadoPor: ${b.asignadoPorName}]`;
+          }
+          if (b.fotoEntrada && typeof b.fotoEntrada === 'string' && !b.fotoEntrada.startsWith('data:') && !dbNota.includes('[FotoEntrada: ')) {
+            dbNota += `\n[FotoEntrada: ${b.fotoEntrada}]`;
+          }
+          if (b.fotoSalida && typeof b.fotoSalida === 'string' && !b.fotoSalida.startsWith('data:') && !dbNota.includes('[FotoSalida: ')) {
+            dbNota += `\n[FotoSalida: ${b.fotoSalida}]`;
+          }
+          if (b.fotoEntradaMeta && typeof b.fotoEntradaMeta === 'object' && !dbNota.includes('[FotoEntradaMeta: ')) {
+            try { dbNota += `\n[FotoEntradaMeta: ${JSON.stringify(b.fotoEntradaMeta)}]`; } catch (_) {}
+          }
+          if (b.fotoSalidaMeta && typeof b.fotoSalidaMeta === 'object' && !dbNota.includes('[FotoSalidaMeta: ')) {
+            try { dbNota += `\n[FotoSalidaMeta: ${JSON.stringify(b.fotoSalidaMeta)}]`; } catch (_) {}
           }
           return {
             id: toValidUUID(b.id),
@@ -3702,6 +3824,18 @@ async function _processSyncQueueInternal() {
                 }
                 if (b.asignadoPorName) {
                   dbNota += `\n[AsignadoPor: ${b.asignadoPorName}]`;
+                }
+                if (b.fotoEntrada && typeof b.fotoEntrada === 'string' && !b.fotoEntrada.startsWith('data:') && !dbNota.includes('[FotoEntrada: ')) {
+                  dbNota += `\n[FotoEntrada: ${b.fotoEntrada}]`;
+                }
+                if (b.fotoSalida && typeof b.fotoSalida === 'string' && !b.fotoSalida.startsWith('data:') && !dbNota.includes('[FotoSalida: ')) {
+                  dbNota += `\n[FotoSalida: ${b.fotoSalida}]`;
+                }
+                if (b.fotoEntradaMeta && typeof b.fotoEntradaMeta === 'object' && !dbNota.includes('[FotoEntradaMeta: ')) {
+                  try { dbNota += `\n[FotoEntradaMeta: ${JSON.stringify(b.fotoEntradaMeta)}]`; } catch (_) {}
+                }
+                if (b.fotoSalidaMeta && typeof b.fotoSalidaMeta === 'object' && !dbNota.includes('[FotoSalidaMeta: ')) {
+                  try { dbNota += `\n[FotoSalidaMeta: ${JSON.stringify(b.fotoSalidaMeta)}]`; } catch (_) {}
                 }
                 return {
                   id: toValidUUID(b.id),
@@ -5650,6 +5784,27 @@ window.cargarDatosDeSupabase = function() {
                         recoveredLocalMedia = true;
                       }
                     }
+                  }
+                });
+              }
+
+              // Preservar fotos de Entrada/Salida de bitácora si en remoto vienen sin foto
+              if (Array.isArray(localOrd.bitacora) && Array.isArray(ord.bitacora)) {
+                ord.bitacora.forEach(rb => {
+                  if (!rb) return;
+                  const lb = localOrd.bitacora.find(x => x && (
+                    (x.id && rb.id && (x.id === rb.id || toValidUUID(x.id) === toValidUUID(rb.id)))
+                  ));
+                  if (!lb) return;
+                  if (!rb.fotoEntrada && lb.fotoEntrada) {
+                    rb.fotoEntrada = lb.fotoEntrada;
+                    rb.fotoEntradaMeta = rb.fotoEntradaMeta || lb.fotoEntradaMeta || null;
+                    recoveredLocalMedia = true;
+                  }
+                  if (!rb.fotoSalida && lb.fotoSalida) {
+                    rb.fotoSalida = lb.fotoSalida;
+                    rb.fotoSalidaMeta = rb.fotoSalidaMeta || lb.fotoSalidaMeta || null;
+                    recoveredLocalMedia = true;
                   }
                 });
               }

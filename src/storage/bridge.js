@@ -28,6 +28,17 @@ export function getSharedDb() {
   if (sharedDb) return Promise.resolve(sharedDb);
   return new Promise((resolve) => {
     if (typeof indexedDB === 'undefined') return resolve(null);
+    let settled = false;
+    const done = (val) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(openTimer);
+      resolve(val);
+    };
+    const openTimer = setTimeout(() => {
+      console.warn('[IndexedDB Bridge] Timeout abriendo SapiOfflineDB (2s); continuando sin bloqueo.');
+      done(null);
+    }, 2000);
     try {
       const req = indexedDB.open('SapiOfflineDB', 2);
       req.onupgradeneeded = (e) => {
@@ -40,11 +51,15 @@ export function getSharedDb() {
         sharedDb = e.target.result;
         sharedDb.onclose = () => { sharedDb = null; };
         sharedDb.onerror = () => { sharedDb = null; };
-        resolve(sharedDb);
+        done(sharedDb);
       };
-      req.onerror = () => resolve(null);
+      req.onerror = () => done(null);
+      req.onblocked = () => {
+        console.warn('[IndexedDB Bridge] SapiOfflineDB bloqueado por otra pestaña; continuando.');
+        done(null);
+      };
     } catch (err) {
-      resolve(null);
+      done(null);
     }
   });
 }
@@ -75,8 +90,20 @@ export function initLocalStorageIndexedDBBridge() {
       resolve();
       return;
     }
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(initTimer);
+      window.localStorageCacheLoaded = true;
+      resolve();
+    };
+    const initTimer = setTimeout(() => {
+      console.warn('[IndexedDB Bridge] Timeout inicializando caché local (2.5s); liberando arranque.');
+      finish();
+    }, 2500);
     getSharedDb().then((db) => {
-      if (!db) return resolve();
+      if (!db) return finish();
       try {
         const tx = db.transaction('catalogs', 'readonly');
         const store = tx.objectStore('catalogs');
@@ -108,23 +135,21 @@ export function initLocalStorageIndexedDBBridge() {
             }
             completed++;
             if (completed === redirectedKeys.length) {
-              window.localStorageCacheLoaded = true;
-              resolve();
+              finish();
             }
           };
           req.onerror = () => {
             completed++;
             if (completed === redirectedKeys.length) {
-              window.localStorageCacheLoaded = true;
-              resolve();
+              finish();
             }
           };
         });
       } catch (txErr) {
         console.warn('[IndexedDB Bridge] Advertencia abriendo store catalogs:', txErr);
-        resolve();
+        finish();
       }
-    }).catch(() => resolve());
+    }).catch(() => finish());
   });
 }
 

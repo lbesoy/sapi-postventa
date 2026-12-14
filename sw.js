@@ -1,4 +1,4 @@
-const CACHE_NAME = 'eurorep-postventa-v428';
+const CACHE_NAME = 'eurorep-postventa-v429';
 const ASSETS = [
   '/',
   '/index.html',

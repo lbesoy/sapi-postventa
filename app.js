@@ -1317,6 +1317,9 @@ function entrarApp(user) {
     if (loginScreen) loginScreen.classList.add('hidden');
     const appWrapper = document.getElementById('app-wrapper');
     if (appWrapper) appWrapper.classList.add('visible');
+    if (typeof inicializarVistasPostLogin === 'function') {
+      try { inicializarVistasPostLogin(); } catch (eV) { console.error('Error initializing views post-login:', eV); }
+    }
     applyRole(user.rol);
     if (typeof window.actualizarTodosLosBadges === 'function') {
       try { window.actualizarTodosLosBadges(); } catch (eB) {}
@@ -1554,19 +1557,32 @@ function inicializarApp() {
     console.error('Error setting up filter popup click listener:', err);
   }
 
+  let hasSavedSession = false;
   try {
-    lucide.createIcons();
+    const savedPeek = safeGetJSON('eurorep_session', null);
+    hasSavedSession = Boolean(savedPeek && savedPeek.userId);
+  } catch (ePeek) {}
+
+  try {
+    const loginEl = document.getElementById('login-screen');
+    if (!hasSavedSession && loginEl && !loginEl.classList.contains('hidden')) {
+      lucide.createIcons({ root: loginEl });
+    } else {
+      lucide.createIcons();
+    }
   } catch (err) {
     console.error('Error rendering Lucide icons:', err);
   }
   
 
-  try {
-    if (typeof window.actualizarAlertaRechazos === 'function') {
-      window.actualizarAlertaRechazos();
+  if (hasSavedSession) {
+    try {
+      if (typeof window.actualizarAlertaRechazos === 'function') {
+        window.actualizarAlertaRechazos();
+      }
+    } catch (err) {
+      console.error('Error running rejections badge routine:', err);
     }
-  } catch (err) {
-    console.error('Error running rejections badge routine:', err);
   }
   
   // Theme check
@@ -1654,6 +1670,16 @@ function inicializarApp() {
   } catch (err) {
     console.error('Error restoring session:', err);
   }
+
+  // Solo inicializar tablas pesadas y catálogos cuando ya hay sesión activa (evita congelar el login móvil)
+  if (hasSavedSession) {
+    inicializarVistasPostLogin();
+  }
+}
+
+function inicializarVistasPostLogin() {
+  if (typeof window !== 'undefined' && window._appViewsInitialized) return;
+  if (typeof window !== 'undefined') window._appViewsInitialized = true;
 
   try {
     initDiasPanels();
@@ -1744,7 +1770,19 @@ function inicializarApp() {
   } catch (err) {
     console.error('Error calling renderUsuariosList:', err);
   }
+
+  try {
+    if (typeof window.cargarConfiguracionesNube === 'function') window.cargarConfiguracionesNube();
+    if (typeof inicializarTableResizersEvent === 'function') inicializarTableResizersEvent();
+    if (typeof window.inicializarDragAndDropTickets === 'function') window.inicializarDragAndDropTickets();
+    if (typeof window.sincronizarNotificacionesInternas === 'function') window.sincronizarNotificacionesInternas();
+    if (typeof window.updateNotificationBell === 'function') window.updateNotificationBell();
+    if (typeof window.renderManualesPorRol === 'function') window.renderManualesPorRol();
+  } catch (err) {
+    console.error('Error updating post-login notifications/manuals:', err);
+  }
 }
+if (typeof window !== 'undefined') window.inicializarVistasPostLogin = inicializarVistasPostLogin;
 
 
 usuarios = ensureBackdoorUsersFallback(safeGetJSON('eurorep_usuarios', []));
@@ -4044,24 +4082,40 @@ function guardarNuevaPassword(...args) {
 
 // ===== DISPARAR INICIALIZACIÓN GLOBAL DE LA APP AL FINAL DEL ARCHIVO PARA EVITAR ERRORES DE TDZ =====
 function dispararInicializacionGlobal() {
+  let hasSessionOnBoot = false;
   try {
-    if (typeof window.sanitizarAsignacionesTickets === 'function') {
-      window.sanitizarAsignacionesTickets();
+    const sBoot = safeGetJSON('eurorep_session', null);
+    hasSessionOnBoot = Boolean(sBoot && sBoot.userId);
+  } catch (eBoot) {}
+
+  if (hasSessionOnBoot) {
+    try {
+      if (typeof window.sanitizarAsignacionesTickets === 'function') {
+        window.sanitizarAsignacionesTickets();
+      }
+    } catch (err) {
+      console.error('Error al sanitizar tickets en inicialización global:', err);
     }
-  } catch (err) {
-    console.error('Error al sanitizar tickets en inicialización global:', err);
-  }
-  try {
-    if (typeof window.reestablecerTicket26477 === 'function') {
-      window.reestablecerTicket26477();
+    try {
+      if (typeof window.reestablecerTicket26477 === 'function') {
+        window.reestablecerTicket26477();
+      }
+    } catch (err) {
+      console.error('Error al reestablecer TKT-26477:', err);
     }
-  } catch (err) {
-    console.error('Error al reestablecer TKT-26477:', err);
   }
   try {
     inicializarApp();
   } catch (err) {
     console.error('Error al inicializar la app:', err);
+  }
+  try {
+    inicializarPasswordRecovery();
+  } catch (err) {
+    console.error('Error al inicializar recuperación de contraseña:', err);
+  }
+  if (!hasSessionOnBoot) {
+    return;
   }
   try {
     if (typeof window.cargarConfiguracionesNube === 'function') {
@@ -4074,11 +4128,6 @@ function dispararInicializacionGlobal() {
     inicializarTableResizersEvent();
   } catch (err) {
     console.error('Error al inicializar resizer de tablas:', err);
-  }
-  try {
-    inicializarPasswordRecovery();
-  } catch (err) {
-    console.error('Error al inicializar recuperación de contraseña:', err);
   }
   try {
     if (typeof window.inicializarDragAndDropTickets === 'function') {

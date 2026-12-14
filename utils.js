@@ -1071,11 +1071,32 @@ function mergeEvidencias(target, source, excludedUrls) {
   if (Array.isArray(t.adicionales)) t.adicionales.forEach(addAdicional);
   if (Array.isArray(s.adicionales)) s.adicionales.forEach(addAdicional);
 
-  return {
+  var mergedAdicMeta = Object.assign(
+    {},
+    (s.metadata && s.metadata.adicionales && typeof s.metadata.adicionales === 'object') ? s.metadata.adicionales : {},
+    (t.metadata && t.metadata.adicionales && typeof t.metadata.adicionales === 'object') ? t.metadata.adicionales : {}
+  );
+  excludeSet.forEach(function(exUrl) {
+    if (exUrl && Object.prototype.hasOwnProperty.call(mergedAdicMeta, exUrl)) {
+      delete mergedAdicMeta[exUrl];
+    }
+  });
+  var mergedMeta = {};
+  var metaInicio = (t.metadata && t.metadata.fotoInicio) || (s.metadata && s.metadata.fotoInicio) || null;
+  var metaFin = (t.metadata && t.metadata.fotoFin) || (s.metadata && s.metadata.fotoFin) || null;
+  if (fotoInicio && metaInicio) mergedMeta.fotoInicio = metaInicio;
+  if (fotoFin && metaFin) mergedMeta.fotoFin = metaFin;
+  if (Object.keys(mergedAdicMeta).length > 0) mergedMeta.adicionales = mergedAdicMeta;
+
+  var result = {
     fotoInicio: fotoInicio,
     fotoFin: fotoFin,
     adicionales: adicionalesList
   };
+  if (Object.keys(mergedMeta).length > 0) {
+    result.metadata = mergedMeta;
+  }
+  return result;
 }
 if (typeof window !== 'undefined') window.mergeEvidencias = mergeEvidencias;
 

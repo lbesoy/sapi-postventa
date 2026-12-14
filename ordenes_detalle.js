@@ -77,6 +77,17 @@ function renderEvidenciasFotograficas(o) {
     `;
   }
 
+  const evMeta = (ev && ev.metadata && typeof ev.metadata === 'object') ? ev.metadata : {};
+  const renderFotoMetaBadge = (meta) => {
+    if (!meta || !meta.fechaFoto) return '';
+    const isVerified = meta.origen !== 'galeria_sin_exif';
+    const bg = isVerified ? 'rgba(34,197,94,0.12)' : 'rgba(245,158,11,0.14)';
+    const color = isVerified ? '#16a34a' : '#d97706';
+    const border = isVerified ? 'rgba(34,197,94,0.28)' : 'rgba(245,158,11,0.32)';
+    const badgeLabel = meta.origenBadge || (meta.tieneExif ? 'EXIF' : 'Sin EXIF');
+    return `<div style="font-size:0.66rem; font-weight:600; color:${color}; background:${bg}; border:1px solid ${border}; border-radius:999px; padding:1px 7px; display:inline-flex; align-items:center; gap:4px; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="Fecha detectada: ${meta.fechaFoto} (${badgeLabel})"><span>●</span> ${meta.fechaFoto} · ${badgeLabel}</div>`;
+  };
+
   const renderTarjetaFoto = (titulo, tipo, url, obligatoria) => {
     const isConsulta = currentSession.viewMode === 'consulta' || isClosed;
     const uploadBtn = isConsulta ? '' : `
@@ -92,6 +103,7 @@ function renderEvidenciasFotograficas(o) {
     `;
 
     const hasImage = !!url;
+    const cardMeta = hasImage ? evMeta[tipo] : null;
 
     return `
       <div style="flex:1; min-width:200px; background:var(--bg-body); border:1px solid var(--border); border-radius:8px; padding:1rem; display:flex; flex-direction:column; align-items:center; gap:0.5rem; box-shadow:0 2px 5px rgba(0,0,0,0.02); transition:var(--transition); position:relative;">
@@ -113,6 +125,7 @@ function renderEvidenciasFotograficas(o) {
                </div>`
           }
         </div>
+        ${renderFotoMetaBadge(cardMeta)}
         ${uploadBtn}
       </div>
     `;
@@ -134,16 +147,22 @@ function renderEvidenciasFotograficas(o) {
       </div>
     `;
 
-    const fotosList = adicionales.map((url, idx) => `
+    const adicMetaMap = (evMeta && evMeta.adicionales && typeof evMeta.adicionales === 'object') ? evMeta.adicionales : {};
+    const fotosList = adicionales.map((url, idx) => {
+      const mAdic = adicMetaMap[url];
+      const badgeShort = mAdic ? `<span style="position:absolute; bottom:3px; left:3px; right:3px; font-size:0.56rem; font-weight:700; color:#fff; background:${mAdic.origen === 'galeria_sin_exif' ? 'rgba(217,119,6,0.88)' : 'rgba(15,23,42,0.78)'}; padding:1px 4px; border-radius:4px; text-align:center; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;" title="${mAdic.fechaFoto || ''} (${mAdic.origenBadge || ''})">${mAdic.origenBadge || ''}</span>` : '';
+      return `
       <div style="width:100px; height:100px; border-radius:6px; border:1px solid var(--border); overflow:hidden; position:relative; background:var(--bg-card); flex-shrink:0;">
         <img src="${url}" style="width:100%; height:100%; object-fit:cover; cursor:pointer;" onclick="window.previsualizarImagenCompleta('${url}', 'Evidencia Adicional ${idx + 1}')" />
+        ${badgeShort}
         ${isConsulta ? '' : `
           <button type="button" onclick="eliminarEvidenciaFoto('${o.id}', 'adicional', '${url}')" style="position:absolute; top:3px; right:3px; width:18px; height:18px; border-radius:50%; background:rgba(239,68,68,0.95); border:none; color:white; display:flex; justify-content:center; align-items:center; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.2);" title="Eliminar foto">
             <i data-lucide="trash-2" style="width:10px;height:10px;"></i>
           </button>
         `}
       </div>
-    `).join('');
+    `;
+    }).join('');
 
     return `
       <div style="display:flex; flex-wrap:wrap; gap:0.75rem; margin-top:0.75rem; align-items:center;">
@@ -345,7 +364,20 @@ async function subirEvidenciaFoto(ordenId, tipo, inputEl) {
   };
 
   try {
-    const compressedBlob = await compressImage(file);
+    const etiquetaFoto = tipo === 'fotoInicio' ? 'Inicio' : (tipo === 'fotoFin' ? 'Fin' : '');
+    let compressedBlob = null;
+    let photoMeta = null;
+    if (typeof window.procesarFotoConMarcaDeAgua === 'function') {
+      const proc = await window.procesarFotoConMarcaDeAgua(file, {
+        maxDimension: 1200,
+        quality: 0.85,
+        etiqueta: etiquetaFoto
+      });
+      compressedBlob = proc.blob;
+      photoMeta = proc.metadata;
+    } else {
+      compressedBlob = await compressImage(file);
+    }
     const uniqueName = `${tipo}_${Date.now()}_${Math.random().toString(36).substring(2,7)}.jpg`;
     const filePath = `ordenes/${ordenId}/${uniqueName}`.replace(/[\[\]\*?]/g, '');
 
@@ -404,15 +436,28 @@ async function subirEvidenciaFoto(ordenId, tipo, inputEl) {
     if (!freshOrd) freshOrd = o;
 
     if (!freshOrd.evidencias) freshOrd.evidencias = { fotoInicio: null, fotoFin: null, adicionales: [] };
+    if (photoMeta) {
+      if (!freshOrd.evidencias.metadata || typeof freshOrd.evidencias.metadata !== 'object') {
+        freshOrd.evidencias.metadata = {};
+      }
+    }
     
     if (tipo === 'fotoInicio') {
       freshOrd.evidencias.fotoInicio = publicUrl;
+      if (photoMeta) freshOrd.evidencias.metadata.fotoInicio = photoMeta;
     } else if (tipo === 'fotoFin') {
       freshOrd.evidencias.fotoFin = publicUrl;
+      if (photoMeta) freshOrd.evidencias.metadata.fotoFin = photoMeta;
     } else if (tipo === 'adicional') {
       if (!Array.isArray(freshOrd.evidencias.adicionales)) freshOrd.evidencias.adicionales = [];
       if (!freshOrd.evidencias.adicionales.includes(publicUrl)) {
         freshOrd.evidencias.adicionales.push(publicUrl);
+      }
+      if (photoMeta) {
+        if (!freshOrd.evidencias.metadata.adicionales || typeof freshOrd.evidencias.metadata.adicionales !== 'object') {
+          freshOrd.evidencias.metadata.adicionales = {};
+        }
+        freshOrd.evidencias.metadata.adicionales[publicUrl] = photoMeta;
       }
     }
 
@@ -478,15 +523,29 @@ window.tomarFotoNativaEvidencia = async function(ordenId, tipo) {
   }
 
   try {
-    const dataUrl = await window.capturarFotoNativa({ quality: 75, maxWidth: 1400, sourceType: 'camera' });
-    if (!dataUrl) return; // Cancelado por el usuario
+    const etiquetaFoto = tipo === 'fotoInicio' ? 'Inicio' : (tipo === 'fotoFin' ? 'Fin' : '');
+    const captured = await window.capturarFotoNativa({
+      quality: 75,
+      maxWidth: 1400,
+      sourceType: 'camera',
+      watermark: true,
+      etiqueta: etiquetaFoto,
+      returnFull: true
+    });
+    if (!captured) return; // Cancelado por el usuario
+    const dataUrl = typeof captured === 'string' ? captured : captured.dataUrl;
+    const photoMeta = (captured && typeof captured === 'object') ? (captured.metadata || null) : null;
+    if (!dataUrl) return;
 
     if (window.mostrarNotificacion) {
       window.mostrarNotificacion('Comprimiendo y preparando foto de evidencia...', 'info');
     }
 
-    const res = await fetch(dataUrl);
-    const blob = await res.blob();
+    let blob = (captured && typeof captured === 'object' && captured.blob) ? captured.blob : null;
+    if (!blob) {
+      const res = await fetch(dataUrl);
+      blob = await res.blob();
+    }
     const uniqueName = `${tipo}_${Date.now()}_${Math.random().toString(36).substring(2,7)}.jpg`;
     const filePath = `ordenes/${ordenId}/${uniqueName}`.replace(/[\[\]\*?]/g, '');
 
@@ -526,12 +585,27 @@ window.tomarFotoNativaEvidencia = async function(ordenId, tipo) {
     if (!freshOrd) freshOrd = o;
 
     if (!freshOrd.evidencias) freshOrd.evidencias = { fotoInicio: null, fotoFin: null, adicionales: [] };
+    if (photoMeta) {
+      if (!freshOrd.evidencias.metadata || typeof freshOrd.evidencias.metadata !== 'object') {
+        freshOrd.evidencias.metadata = {};
+      }
+    }
 
-    if (tipo === 'fotoInicio') freshOrd.evidencias.fotoInicio = publicUrl;
-    else if (tipo === 'fotoFin') freshOrd.evidencias.fotoFin = publicUrl;
-    else if (tipo === 'adicional') {
+    if (tipo === 'fotoInicio') {
+      freshOrd.evidencias.fotoInicio = publicUrl;
+      if (photoMeta) freshOrd.evidencias.metadata.fotoInicio = photoMeta;
+    } else if (tipo === 'fotoFin') {
+      freshOrd.evidencias.fotoFin = publicUrl;
+      if (photoMeta) freshOrd.evidencias.metadata.fotoFin = photoMeta;
+    } else if (tipo === 'adicional') {
       if (!Array.isArray(freshOrd.evidencias.adicionales)) freshOrd.evidencias.adicionales = [];
       freshOrd.evidencias.adicionales.push(publicUrl);
+      if (photoMeta) {
+        if (!freshOrd.evidencias.metadata.adicionales || typeof freshOrd.evidencias.metadata.adicionales !== 'object') {
+          freshOrd.evidencias.metadata.adicionales = {};
+        }
+        freshOrd.evidencias.metadata.adicionales[publicUrl] = photoMeta;
+      }
     }
 
     o.evidencias = freshOrd.evidencias;
@@ -638,7 +712,17 @@ async function subirFotoRefaccion(inputEl) {
   };
 
   try {
-    const compressedBlob = await compressImage(file);
+    let compressedBlob = null;
+    if (typeof window.procesarFotoConMarcaDeAgua === 'function') {
+      const proc = await window.procesarFotoConMarcaDeAgua(file, {
+        maxDimension: 1200,
+        quality: 0.85,
+        etiqueta: 'Refacción'
+      });
+      compressedBlob = proc.blob;
+    } else {
+      compressedBlob = await compressImage(file);
+    }
     let publicUrl = null;
     let savedOffline = false;
 
@@ -1262,6 +1346,30 @@ function verDetalle(id) {
                           (currentSession.userId && (b.tecnicoId === currentSession.userId || b.tecnico === currentSession.userId));
           const puedeEditar = (['superadmin', 'admin', 'supervisor'].includes(currentSession.viewMode) || (currentSession.viewMode === 'tecnico' && esAutor)) && (!isClosed || isTrasladoRegreso);
 
+          const renderBitFotoThumb = (url, meta, labelTxt) => {
+            if (!url) return '';
+            const isVerified = !meta || meta.origen !== 'galeria_sin_exif';
+            const badgeColor = isVerified ? '#16a34a' : '#d97706';
+            const badgeBgThumb = isVerified ? 'rgba(34,197,94,0.12)' : 'rgba(245,158,11,0.14)';
+            const badgeTxt = meta ? `${meta.fechaFoto || ''} · ${meta.origenBadge || (meta.tieneExif ? 'EXIF' : 'Sin EXIF')}` : labelTxt;
+            const safeUrl = String(url).replace(/'/g, "\\'");
+            return `
+              <div style="display:flex; flex-direction:column; gap:3px; width:126px;">
+                <div style="position:relative; width:126px; height:84px; border-radius:6px; overflow:hidden; border:1px solid var(--border); background:var(--bg-card); cursor:pointer;" onclick="window.previsualizarImagenCompleta('${safeUrl}', 'Bitácora - ${labelTxt} (${tecRealDisplay})')" title="Clic para ampliar">
+                  <img src="${url}" style="width:100%; height:100%; object-fit:cover;" alt="Foto ${labelTxt}" />
+                  <span style="position:absolute; top:3px; left:3px; background:rgba(15,23,42,0.75); color:#fff; font-size:0.6rem; font-weight:700; padding:1px 5px; border-radius:4px;">${labelTxt}</span>
+                </div>
+                ${meta && meta.fechaFoto ? `<span style="font-size:0.6rem; font-weight:600; color:${badgeColor}; background:${badgeBgThumb}; padding:1px 5px; border-radius:4px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${badgeTxt}">● ${meta.origenBadge || (meta.tieneExif ? 'EXIF' : 'Sin EXIF')}</span>` : ''}
+              </div>
+            `;
+          };
+          const bitFotosHtml = (b.fotoEntrada || b.fotoSalida) ? `
+            <div style="display:flex; flex-wrap:wrap; gap:0.65rem; padding-left:2.2rem; margin-top:0.55rem;">
+              ${renderBitFotoThumb(b.fotoEntrada, b.fotoEntradaMeta, 'Entrada')}
+              ${renderBitFotoThumb(b.fotoSalida, b.fotoSalidaMeta, 'Salida')}
+            </div>
+          ` : '';
+
           return `
             <div style="background:var(--bg-body); border-left: 3px solid ${borderColor}; border-radius:4px; padding:0.75rem 1rem; margin-top:0.6rem;">
               <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:0.4rem; flex-wrap:wrap; gap:0.5rem;">
@@ -1278,6 +1386,7 @@ function verDetalle(id) {
                 </div>
               </div>
               <div style="font-size:0.85rem; color:var(--text-secondary); white-space:pre-wrap; padding-left:2.2rem; line-height:1.4;">${b.nota}</div>
+              ${bitFotosHtml}
             </div>
           `;
         }).join('');

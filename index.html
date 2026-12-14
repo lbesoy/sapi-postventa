@@ -11,7 +11,7 @@
       }
     } catch(e) {}
   </script>
-  <script src="localstorage-bridge.js?v=3"></script>
+  <script src="localstorage-bridge.js?v=4"></script>
   <script>
 
     window.onerror = function(message, source, lineno, colno, error) {
@@ -54,28 +54,36 @@
       }
     } else if (typeof window !== 'undefined') {
       // Control de versión automático para invalidar Service Workers y caché en Vercel/Producción
-      const currentAppVer = '1.3.341';
-      const lastAppVer = localStorage.getItem('sapi_app_version');
-      if (lastAppVer !== currentAppVer) {
-        localStorage.setItem('sapi_app_version', currentAppVer);
-        if ('serviceWorker' in navigator) {
-          navigator.serviceWorker.getRegistrations().then(function(registrations) {
-            for (var i = 0; i < registrations.length; i++) {
-              registrations[i].unregister();
-            }
-            if ('caches' in window) {
-              caches.keys().then(function(names) {
-                return Promise.all(names.map(function(name) { return caches.delete(name); }));
-              }).then(function() {
-                console.log('[Version] Cache y Service Worker purgados por actualización a ' + currentAppVer);
-                window.location.reload();
-              });
-            } else {
-              window.location.reload();
-            }
-          });
+      try {
+        const currentAppVer = '1.3.341';
+        const lastAppVer = localStorage.getItem('sapi_app_version');
+        const alreadyReloaded = (typeof sessionStorage !== 'undefined') && sessionStorage.getItem('sapi_ver_reloaded') === currentAppVer;
+        if (lastAppVer !== currentAppVer && !alreadyReloaded) {
+          try { localStorage.setItem('sapi_app_version', currentAppVer); } catch (eLs) {}
+          if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.getRegistrations().then(function(registrations) {
+              var hadOldSw = Array.isArray(registrations) && registrations.length > 0;
+              for (var i = 0; i < registrations.length; i++) {
+                registrations[i].unregister();
+              }
+              var finishCleanup = function() {
+                if (hadOldSw) {
+                  try { if (typeof sessionStorage !== 'undefined') sessionStorage.setItem('sapi_ver_reloaded', currentAppVer); } catch (eSs) {}
+                  console.log('[Version] Cache y Service Worker purgados por actualización a ' + currentAppVer);
+                  window.location.reload();
+                }
+              };
+              if ('caches' in window) {
+                caches.keys().then(function(names) {
+                  return Promise.all(names.map(function(name) { return caches.delete(name); }));
+                }).then(finishCleanup).catch(finishCleanup);
+              } else {
+                finishCleanup();
+              }
+            }).catch(function() {});
+          }
         }
-      }
+      } catch (eVer) {}
     }
   </script>
   <meta charset="UTF-8" />
@@ -94,7 +102,7 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
   <link rel="stylesheet" href="theme-base.css?v=2" />
-  <link rel="stylesheet" href="style.css?v=64" />
+  <link rel="stylesheet" href="style.css?v=65" />
   <!-- PWA & Mobile Web App Capabilities -->
   <link rel="manifest" href="manifest.json" />
   <link rel="icon" href="logo_transparent.png" type="image/png" />
@@ -103,7 +111,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="sapi postventa" />
+  <meta name="apple-mobile-web-app-title" content="EuroRep" />
 </head>
 
 <body>
@@ -257,17 +265,17 @@
             <label>Correo electrónico o Teléfono</label>
             <div style="position:relative;">
               <i data-lucide="user"
-                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);"></i>
+                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);pointer-events:none;"></i>
               <input type="text" id="login-email" placeholder="usuario@eurorep.mx o 5512345678"
-                style="padding-left:2.5rem;" autocapitalize="none" autocorrect="off" spellcheck="false" required />
+                style="padding-left:2.5rem;" autocomplete="username" inputmode="email" autocapitalize="none" autocorrect="off" spellcheck="false" required />
             </div>
           </div>
           <div class="form-group">
             <label>Contraseña</label>
             <div style="position:relative;">
               <i data-lucide="lock"
-                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);"></i>
-              <input type="password" id="login-password" placeholder="••••••••" style="padding-left:2.5rem;" required />
+                style="position:absolute;left:12px;top:10px;width:1rem;height:1rem;color:var(--text-muted);pointer-events:none;"></i>
+              <input type="password" id="login-password" placeholder="••••••••" style="padding-left:2.5rem;" autocomplete="current-password" required />
             </div>
           </div>
           <div id="login-error" class="pin-error" style="text-align:left;margin-top:0.25rem;"></div>
@@ -6509,7 +6517,7 @@
 
     <!-- MODAL BITÁCORA -->
     <div class="modal-overlay" id="modal-bitacora-overlay"  style="z-index: 500;">
-      <div class="modal" id="modal-bitacora" style="max-width:500px;">
+      <div class="modal" id="modal-bitacora" style="max-width:560px;">
         <div class="modal-header">
           <h2 id="modal-bitacora-title">Agregar Nota a Bitácora</h2>
           <button class="modal-close" onclick="cerrarBitacora()">✕</button>
@@ -6533,6 +6541,46 @@
               <input type="time" id="bitacora-salida" required />
             </div>
           </div>
+
+          <!-- Fotos de Entrada y Salida con marca de agua de fecha/hora (EXIF o Cámara) -->
+          <div class="form-group full-width" id="grupo-bitacora-fotos" style="margin-top:0.85rem;">
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(205px, 1fr)); gap:0.75rem;">
+              <div style="background:var(--bg-body); border:1px solid var(--border); border-radius:8px; padding:0.7rem; display:flex; flex-direction:column; gap:0.45rem;">
+                <label id="lbl-bitacora-foto-entrada" style="margin:0; font-size:0.78rem; font-weight:700; color:var(--text-secondary);">Foto de Entrada <span class="required-asterisk">*</span></label>
+                <div id="bitacora-foto-entrada-box" style="width:100%; height:105px; border-radius:6px; border:1px dashed var(--border); background:var(--bg-card); display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
+                  <span style="font-size:0.72rem; color:var(--text-muted); text-align:center; padding:0.4rem;">Sin foto de entrada</span>
+                </div>
+                <div id="bitacora-foto-entrada-meta" style="min-height:18px; display:flex; align-items:center;"></div>
+                <div style="display:flex; gap:0.4rem;">
+                  <button type="button" class="btn-primary" onclick="window.capturarFotoBitacoraCamara('entrada')" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px;">
+                    <i data-lucide="camera" style="width:13px;height:13px;"></i> Cámara
+                  </button>
+                  <label class="btn-secondary" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px; margin:0; cursor:pointer;">
+                    <i data-lucide="image" style="width:13px;height:13px;"></i> Galería
+                    <input type="file" id="bitacora-foto-entrada-file" accept="image/*" onchange="window.procesarFotoBitacoraInput('entrada', this, false)" style="display:none;" />
+                  </label>
+                </div>
+              </div>
+
+              <div style="background:var(--bg-body); border:1px solid var(--border); border-radius:8px; padding:0.7rem; display:flex; flex-direction:column; gap:0.45rem;">
+                <label id="lbl-bitacora-foto-salida" style="margin:0; font-size:0.78rem; font-weight:700; color:var(--text-secondary);">Foto de Salida <span class="required-asterisk">*</span></label>
+                <div id="bitacora-foto-salida-box" style="width:100%; height:105px; border-radius:6px; border:1px dashed var(--border); background:var(--bg-card); display:flex; align-items:center; justify-content:center; overflow:hidden; position:relative;">
+                  <span style="font-size:0.72rem; color:var(--text-muted); text-align:center; padding:0.4rem;">Sin foto de salida</span>
+                </div>
+                <div id="bitacora-foto-salida-meta" style="min-height:18px; display:flex; align-items:center;"></div>
+                <div style="display:flex; gap:0.4rem;">
+                  <button type="button" class="btn-primary" onclick="window.capturarFotoBitacoraCamara('salida')" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px;">
+                    <i data-lucide="camera" style="width:13px;height:13px;"></i> Cámara
+                  </button>
+                  <label class="btn-secondary" style="flex:1; font-size:0.72rem; min-height:auto; padding:0.35rem 0.5rem; justify-content:center; display:inline-flex; align-items:center; gap:4px; margin:0; cursor:pointer;">
+                    <i data-lucide="image" style="width:13px;height:13px;"></i> Galería
+                    <input type="file" id="bitacora-foto-salida-file" accept="image/*" onchange="window.procesarFotoBitacoraInput('salida', this, false)" style="display:none;" />
+                  </label>
+                </div>
+              </div>
+            </div>
+          </div>
+
           <div class="form-group full-width" id="grupo-bitacora-traslados" style="margin-top:0.75rem; display:flex; gap:1rem;">
             <div style="flex:1;" id="col-traslado-ida">
               <label>Horas Traslado (Ida)</label>
@@ -11961,7 +12009,7 @@
         "tickets_form.js?v=436",
         "tickets_detalle.js?v=441",
         "app_migrations.js?v=436",
-        "app.js?v=437",
+        "app.js?v=438",
         "dashboard.js?v=2",
         "juntas.js?v=3",
         "usuarios.js?v=1",
@@ -11988,18 +12036,28 @@
         "servicios_no_preventivos.js?v=1",
         "levantamientos.js?v=306",
         "tecnicos_reporte.js?v=303",
-        "capacitor-bridge.js?v=1"
+        "capacitor-bridge.js?v=2"
       ];
       // Descargar todos los scripts en paralelo (HTTP/2) pero ejecutar en estricto orden con async=false
       var remaining = scripts.length;
       function onScriptDone() {
         remaining--;
         if (remaining <= 0) {
-          if (typeof lucide !== 'undefined') lucide.createIcons();
-          if (typeof window.actualizarTodosLosBadges === 'function') {
+          var loginEl = document.getElementById('login-screen');
+          var isOnLogin = loginEl && !loginEl.classList.contains('hidden');
+          if (typeof lucide !== 'undefined') {
+            try {
+              if (isOnLogin) {
+                lucide.createIcons({ root: loginEl });
+              } else {
+                lucide.createIcons();
+              }
+            } catch (eL) {}
+          }
+          if (!isOnLogin && typeof window.actualizarTodosLosBadges === 'function') {
             try { window.actualizarTodosLosBadges(); } catch (eB) { console.warn('[App] Error actualizando badges post-carga:', eB); }
           }
-          if (window._pendingJuntaRender && typeof window.poblarFiltrosJuntaSelectores === 'function' && typeof window.renderJuntaRevision === 'function') {
+          if (!isOnLogin && window._pendingJuntaRender && typeof window.poblarFiltrosJuntaSelectores === 'function' && typeof window.renderJuntaRevision === 'function') {
             window._pendingJuntaRender = false;
             try {
               window.poblarFiltrosJuntaSelectores();

@@ -163,10 +163,14 @@
           Network.addListener('networkStatusChange', function(status) {
             console.log('[Capacitor Network] Cambio de conectividad:', status.connected ? 'ONLINE' : 'OFFLINE');
             if (status.connected) {
-              if (typeof window.sincronizarPendientesSupabase === 'function') {
+              if (typeof window.processSyncQueue === 'function') {
+                window.processSyncQueue();
+              } else if (typeof window.sincronizarPendientesSupabase === 'function') {
                 window.sincronizarPendientesSupabase();
               }
-              if (typeof window.syncSupabase === 'function') {
+              if (typeof window.cargarDatosDeSupabase === 'function') {
+                window.cargarDatosDeSupabase();
+              } else if (typeof window.syncSupabase === 'function') {
                 window.syncSupabase();
               }
               if (typeof window.showToast === 'function') {
@@ -195,6 +199,372 @@
       updateMobileFabVisibility();
       initPullToRefresh();
     }
+  }
+
+  function formatearFechaMarcaAgua(dateObj) {
+    const d = dateObj instanceof Date && !isNaN(dateObj.getTime()) ? dateObj : new Date();
+    const pad = function(n) { return String(n).padStart(2, '0'); };
+    return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear() + ' ' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  function formatearISOLocalMarcaAgua(dateObj) {
+    const d = dateObj instanceof Date && !isNaN(dateObj.getTime()) ? dateObj : new Date();
+    const pad = function(n) { return String(n).padStart(2, '0'); };
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) + 'T' +
+      pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+
+  /**
+   * Parser EXIF ligero sin dependencias: extrae DateTimeOriginal / DateTimeDigitized / DateTime
+   * directamente del ArrayBuffer de un JPEG antes de que Canvas elimine los metadatos.
+   */
+  function parsearExifFechaDeArrayBuffer(buffer) {
+    const empty = { tieneExif: false, fechaRaw: null, fechaDisplay: null, fechaISO: null, fuenteTag: null };
+    try {
+      if (!buffer || buffer.byteLength < 12) return empty;
+      const view = new DataView(buffer);
+      if (view.getUint16(0, false) !== 0xFFD8) return empty; // No es JPEG
+
+      const readAscii = function(start, count) {
+        if (start < 0 || start + count > view.byteLength) return '';
+        let out = '';
+        for (let i = 0; i < count; i++) {
+          const ch = view.getUint8(start + i);
+          if (ch === 0) break;
+          out += String.fromCharCode(ch);
+        }
+        return out.trim();
+      };
+
+      const readIfd = function(tiffStart, dirOffset, littleEndian) {
+        const result = { tags: {}, exifIfdOffset: null };
+        const base = tiffStart + dirOffset;
+        if (base < 0 || base + 2 > view.byteLength) return result;
+        const entries = view.getUint16(base, littleEndian);
+        for (let i = 0; i < entries; i++) {
+          const entryOff = base + 2 + i * 12;
+          if (entryOff + 12 > view.byteLength) break;
+          const tag = view.getUint16(entryOff, littleEndian);
+          const type = view.getUint16(entryOff + 2, littleEndian);
+          const count = view.getUint32(entryOff + 4, littleEndian);
+          if (tag === 0x8769) {
+            result.exifIfdOffset = view.getUint32(entryOff + 8, littleEndian);
+          } else if ((tag === 0x9003 || tag === 0x9004 || tag === 0x0132) && type === 2 && count > 0 && count < 64) {
+            const valStart = count <= 4 ? (entryOff + 8) : (tiffStart + view.getUint32(entryOff + 8, littleEndian));
+            result.tags[tag] = readAscii(valStart, count);
+          }
+        }
+        return result;
+      };
+
+      let offset = 2;
+      const len = view.byteLength;
+      while (offset + 4 <= len) {
+        if (view.getUint8(offset) !== 0xFF) break;
+        while (offset < len && view.getUint8(offset) === 0xFF) offset++;
+        if (offset >= len) break;
+        const marker = view.getUint8(offset);
+        offset++;
+        if (marker === 0xDA || marker === 0xD9) break; // SOS o EOI
+        if (offset + 2 > len) break;
+        const segLen = view.getUint16(offset, false);
+        if (segLen < 2 || offset + segLen > len) break;
+
+        if (marker === 0xE1 && segLen >= 16) {
+          const headerStr = readAscii(offset + 2, 6);
+          if (headerStr === 'Exif') {
+            const tiffStart = offset + 8;
+            const endianMark = view.getUint16(tiffStart, false);
+            const littleEndian = endianMark === 0x4949;
+            if (!littleEndian && endianMark !== 0x4D4D) return empty;
+            if (view.getUint16(tiffStart + 2, littleEndian) !== 0x002A) return empty;
+            const firstIfdOffset = view.getUint32(tiffStart + 4, littleEndian);
+            const ifd0 = readIfd(tiffStart, firstIfdOffset, littleEndian);
+            let exifTags = {};
+            if (ifd0.exifIfdOffset !== null) {
+              const exifIfd = readIfd(tiffStart, ifd0.exifIfdOffset, littleEndian);
+              exifTags = exifIfd.tags;
+            }
+
+            const candidates = [
+              { tag: 'DateTimeOriginal', raw: exifTags[0x9003] },
+              { tag: 'DateTimeDigitized', raw: exifTags[0x9004] },
+              { tag: 'DateTime', raw: ifd0.tags[0x0132] }
+            ];
+            for (let c = 0; c < candidates.length; c++) {
+              const raw = candidates[c].raw;
+              if (!raw) continue;
+              const m = raw.match(/^(\d{4}):(\d{2}):(\d{2})\s+(\d{2}):(\d{2}):(\d{2})/);
+              if (m) {
+                const yr = Number(m[1]), mo = Number(m[2]), dy = Number(m[3]);
+                if (yr >= 2000 && yr <= 2100 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+                  return {
+                    tieneExif: true,
+                    fechaRaw: raw,
+                    fechaDisplay: m[3] + '/' + m[2] + '/' + m[1] + ' ' + m[4] + ':' + m[5] + ':' + m[6],
+                    fechaISO: m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + m[6],
+                    fuenteTag: candidates[c].tag
+                  };
+                }
+              }
+            }
+            return empty;
+          }
+        }
+        offset += segLen;
+      }
+      return empty;
+    } catch (e) {
+      return empty;
+    }
+  }
+
+  /**
+   * Extrae la metadata EXIF de fecha de un File, Blob, ArrayBuffer, Uint8Array o DataURL JPEG.
+   */
+  async function extraerMetadataFotoExif(input) {
+    const empty = { tieneExif: false, fechaRaw: null, fechaDisplay: null, fechaISO: null, fuenteTag: null };
+    try {
+      if (!input) return empty;
+      if (input instanceof ArrayBuffer) {
+        return parsearExifFechaDeArrayBuffer(input);
+      }
+      if (ArrayBuffer.isView(input)) {
+        const sliced = input.buffer.slice(input.byteOffset, input.byteOffset + input.byteLength);
+        return parsearExifFechaDeArrayBuffer(sliced);
+      }
+      if (typeof input === 'string' && input.startsWith('data:')) {
+        const commaIdx = input.indexOf(',');
+        if (commaIdx < 0) return empty;
+        // EXIF siempre reside en los primeros ~64-128 KB de un JPEG
+        const b64Part = input.slice(commaIdx + 1, commaIdx + 1 + 175000);
+        const alignedLen = Math.floor(b64Part.length / 4) * 4;
+        const binStr = atob(b64Part.slice(0, alignedLen));
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        return parsearExifFechaDeArrayBuffer(bytes.buffer);
+      }
+      if (typeof input.slice === 'function') {
+        const headBlob = input.slice(0, 131072);
+        if (typeof headBlob.arrayBuffer === 'function') {
+          const buf = await headBlob.arrayBuffer();
+          return parsearExifFechaDeArrayBuffer(buf);
+        }
+        return await new Promise(function(resolve) {
+          const fr = new FileReader();
+          fr.onload = function(ev) { resolve(parsearExifFechaDeArrayBuffer(ev.target.result)); };
+          fr.onerror = function() { resolve(empty); };
+          fr.readAsArrayBuffer(headBlob);
+        });
+      }
+      return empty;
+    } catch (e) {
+      return empty;
+    }
+  }
+
+  /**
+   * Dibuja una marca de agua limpia y discreta (fecha/hora y origen) en la esquina inferior derecha del Canvas.
+   */
+  function dibujarMarcaDeAguaEnCanvas(ctx, width, height, texto, isExifOrCam) {
+    if (!ctx || !texto) return;
+    const fontSize = Math.max(12, Math.min(26, Math.round(width * 0.022)));
+    const padX = Math.round(fontSize * 0.65);
+    const padY = Math.round(fontSize * 0.42);
+    const margin = Math.max(8, Math.round(fontSize * 0.75));
+    const dotR = Math.max(3, Math.round(fontSize * 0.22));
+    const dotGap = Math.round(fontSize * 0.45);
+
+    ctx.save();
+    ctx.font = '600 ' + fontSize + 'px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, monospace';
+    ctx.textBaseline = 'middle';
+    const textWidth = ctx.measureText(texto).width;
+    const boxW = Math.min(width - margin * 2, Math.ceil(textWidth + padX * 2 + dotR * 2 + dotGap));
+    const boxH = Math.ceil(fontSize + padY * 2);
+    const x = Math.max(margin, width - boxW - margin);
+    const y = Math.max(margin, height - boxH - margin);
+    const radius = Math.min(8, Math.round(boxH / 3));
+
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + boxW - radius, y);
+    ctx.quadraticCurveTo(x + boxW, y, x + boxW, y + radius);
+    ctx.lineTo(x + boxW, y + boxH - radius);
+    ctx.quadraticCurveTo(x + boxW, y + boxH, x + boxW - radius, y + boxH);
+    ctx.lineTo(x + radius, y + boxH);
+    ctx.quadraticCurveTo(x, y + boxH, x, y + boxH - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.72)';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    const centerY = y + boxH / 2;
+    ctx.beginPath();
+    ctx.arc(x + padX + dotR, centerY, dotR, 0, Math.PI * 2);
+    ctx.fillStyle = isExifOrCam ? '#22c55e' : '#f59e0b';
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(texto, x + padX + dotR * 2 + dotGap, centerY);
+    ctx.restore();
+  }
+
+  /**
+   * Interpreta el objeto EXIF devuelto nativamente por @capacitor/camera en Android/iOS
+   * cuando resultType='dataUrl' recompila el JPEG sin bytes EXIF incrustados.
+   */
+  function extraerFechaDeExifNativo(exifObj) {
+    const empty = { tieneExif: false, fechaRaw: null, fechaDisplay: null, fechaISO: null, fuenteTag: null };
+    try {
+      if (!exifObj || typeof exifObj !== 'object') return empty;
+      const candidates = [
+        { tag: 'DateTimeOriginal', raw: exifObj.DateTimeOriginal || exifObj.dateTimeOriginal },
+        { tag: 'DateTimeDigitized', raw: exifObj.DateTimeDigitized || exifObj.dateTimeDigitized },
+        { tag: 'DateTime', raw: exifObj.DateTime || exifObj.dateTime }
+      ];
+      for (let c = 0; c < candidates.length; c++) {
+        const raw = candidates[c].raw ? String(candidates[c].raw).trim() : '';
+        if (!raw) continue;
+        const m = raw.match(/^(\d{4})[:\-](\d{2})[:\-](\d{2})[T\s]+(\d{2}):(\d{2}):(\d{2})/);
+        if (m) {
+          const yr = Number(m[1]), mo = Number(m[2]), dy = Number(m[3]);
+          if (yr >= 2000 && yr <= 2100 && mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
+            return {
+              tieneExif: true,
+              fechaRaw: raw,
+              fechaDisplay: m[3] + '/' + m[2] + '/' + m[1] + ' ' + m[4] + ':' + m[5] + ':' + m[6],
+              fechaISO: m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + m[6],
+              fuenteTag: candidates[c].tag
+            };
+          }
+        }
+      }
+      return empty;
+    } catch (e) {
+      return empty;
+    }
+  }
+
+  /**
+   * Lee metadata EXIF, comprime la imagen en Canvas y estampa la marca de agua con la fecha/hora real.
+   * Retorna { blob, dataUrl, metadata }.
+   */
+  async function procesarFotoConMarcaDeAgua(fileOrBlobOrDataUrl, options) {
+    options = options || {};
+    const maxDimension = options.maxDimension || 1200;
+    const quality = options.quality || 0.85;
+    const origenForzado = options.origenForzado || null; // 'camara' | 'galeria' | null
+    const etiqueta = (options.etiqueta || '').trim();
+
+    let exif = await extraerMetadataFotoExif(fileOrBlobOrDataUrl);
+    if ((!exif || !exif.tieneExif) && options.exifNativo) {
+      const exifNat = extraerFechaDeExifNativo(options.exifNativo);
+      if (exifNat.tieneExif) exif = exifNat;
+    }
+    const ahora = new Date();
+    let fechaDisplay = '';
+    let fechaISO = '';
+    let origen = '';
+    let origenBadge = '';
+
+    if (exif && exif.tieneExif) {
+      fechaDisplay = exif.fechaDisplay;
+      fechaISO = exif.fechaISO;
+      origen = origenForzado === 'camara' ? 'camara_exif' : 'exif';
+      origenBadge = origenForzado === 'camara' ? 'Cámara · EXIF' : 'EXIF';
+    } else if (origenForzado === 'camara') {
+      fechaDisplay = formatearFechaMarcaAgua(ahora);
+      fechaISO = formatearISOLocalMarcaAgua(ahora);
+      origen = 'camara';
+      origenBadge = 'Cámara';
+    } else {
+      fechaDisplay = formatearFechaMarcaAgua(ahora);
+      fechaISO = formatearISOLocalMarcaAgua(ahora);
+      origen = 'galeria_sin_exif';
+      origenBadge = 'Sin EXIF';
+    }
+
+    const watermarkText = (etiqueta ? etiqueta + ' · ' : '') + fechaDisplay + ' (' + origenBadge + ')';
+    const metadata = {
+      fechaFoto: fechaDisplay,
+      fechaISO: fechaISO,
+      fechaCapturaApp: ahora.toISOString(),
+      tieneExif: Boolean(exif && exif.tieneExif),
+      fuenteTag: exif ? exif.fuenteTag : null,
+      origen: origen,
+      origenBadge: origenBadge,
+      etiqueta: etiqueta || null,
+      marcaAguaTexto: watermarkText
+    };
+
+    const rawDataUrl = await new Promise(function(resolve, reject) {
+      if (typeof fileOrBlobOrDataUrl === 'string' && fileOrBlobOrDataUrl.startsWith('data:')) {
+        return resolve(fileOrBlobOrDataUrl);
+      }
+      const reader = new FileReader();
+      reader.onload = function(e) { resolve(e.target.result); };
+      reader.onerror = reject;
+      reader.readAsDataURL(fileOrBlobOrDataUrl);
+    });
+
+    return await new Promise(function(resolve, reject) {
+      const img = new Image();
+      img.onload = function() {
+        try {
+          let w = img.width;
+          let h = img.height;
+          if (w > maxDimension || h > maxDimension) {
+            if (w > h) {
+              h = Math.round((h * maxDimension) / w);
+              w = maxDimension;
+            } else {
+              w = Math.round((w * maxDimension) / h);
+              h = maxDimension;
+            }
+          }
+          const canvas = document.createElement('canvas');
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext('2d');
+          ctx.drawImage(img, 0, 0, w, h);
+
+          dibujarMarcaDeAguaEnCanvas(ctx, w, h, watermarkText, origen !== 'galeria_sin_exif');
+
+          const finalDataUrl = canvas.toDataURL('image/jpeg', quality);
+          if (canvas.toBlob) {
+            canvas.toBlob(function(blob) {
+              if (blob) {
+                resolve({ blob: blob, dataUrl: finalDataUrl, metadata: metadata });
+              } else {
+                const arr = finalDataUrl.split(',');
+                const bstr = atob(arr[1]);
+                let n = bstr.length;
+                const u8 = new Uint8Array(n);
+                while (n--) u8[n] = bstr.charCodeAt(n);
+                resolve({ blob: new Blob([u8], { type: 'image/jpeg' }), dataUrl: finalDataUrl, metadata: metadata });
+              }
+            }, 'image/jpeg', quality);
+          } else {
+            const arr = finalDataUrl.split(',');
+            const bstr = atob(arr[1]);
+            let n = bstr.length;
+            const u8 = new Uint8Array(n);
+            while (n--) u8[n] = bstr.charCodeAt(n);
+            resolve({ blob: new Blob([u8], { type: 'image/jpeg' }), dataUrl: finalDataUrl, metadata: metadata });
+          }
+        } catch (errCanvas) {
+          reject(errCanvas);
+        }
+      };
+      img.onerror = reject;
+      img.src = rawDataUrl;
+    });
   }
 
   /**
@@ -235,33 +605,46 @@
   }
 
   /**
-   * Captura de foto nativa con compresión automática
-   * Retorna DataURL base64 comprimido o null si el usuario canceló
+   * Captura de foto nativa con compresión automática (y marca de agua opcional)
+   * Retorna DataURL base64 comprimido o null si el usuario canceló (o { dataUrl, blob, metadata } si options.returnFull === true)
    */
   async function capturarFotoNativa(options) {
     options = options || {};
     const sourceType = options.sourceType || 'camera'; // 'camera' | 'photos' | 'prompt'
     const quality = options.quality || 75;
     const maxWidth = options.maxWidth || 1400;
+    const aplicarMarcaAgua = Boolean(options.watermark);
+    const etiqueta = options.etiqueta || '';
+    const returnFull = Boolean(options.returnFull);
 
     if (checkIsNative() && window.Capacitor && window.Capacitor.isPluginAvailable && window.Capacitor.isPluginAvailable('Camera')) {
       try {
         const { Camera, CameraResultType, CameraSource } = window.Capacitor.Plugins;
-        let src = CameraSource.Camera;
-        if (sourceType === 'photos') src = CameraSource.Photos;
-        else if (sourceType === 'prompt') src = CameraSource.Prompt;
+        let src = (CameraSource && CameraSource.Camera) || 'CAMERA';
+        if (sourceType === 'photos') src = (CameraSource && CameraSource.Photos) || 'PHOTOS';
+        else if (sourceType === 'prompt') src = (CameraSource && CameraSource.Prompt) || 'PROMPT';
 
         const image = await Camera.getPhoto({
           quality: quality,
           allowEditing: false,
-          resultType: CameraResultType.DataUrl,
+          resultType: (CameraResultType && CameraResultType.DataUrl) || 'dataUrl',
           source: src,
           width: maxWidth,
           height: maxWidth,
           correctOrientation: true,
           saveToGallery: false
         });
-        return image.dataUrl;
+        if (aplicarMarcaAgua && image && image.dataUrl) {
+          const proc = await procesarFotoConMarcaDeAgua(image.dataUrl, {
+            maxDimension: maxWidth,
+            quality: quality / 100,
+            origenForzado: sourceType === 'camera' ? 'camara' : null,
+            etiqueta: etiqueta,
+            exifNativo: image.exif || null
+          });
+          return returnFull ? proc : proc.dataUrl;
+        }
+        return returnFull ? { dataUrl: image.dataUrl, blob: null, metadata: null } : image.dataUrl;
       } catch (err) {
         if (err.message && (err.message.includes('User cancelled') || err.message.includes('canceled') || err.message.includes('cancel'))) {
           return null;
@@ -287,11 +670,22 @@
         try { document.body.removeChild(input); } catch(eIgn) {}
         if (!file) return resolve(null);
         try {
+          if (aplicarMarcaAgua) {
+            const proc = await procesarFotoConMarcaDeAgua(file, {
+              maxDimension: maxWidth,
+              quality: quality / 100,
+              origenForzado: sourceType === 'camera' ? 'camara' : null,
+              etiqueta: etiqueta
+            });
+            return resolve(returnFull ? proc : proc.dataUrl);
+          }
           const compressed = await comprimirImagenDataUrl(file, maxWidth, quality / 100);
-          resolve(compressed);
+          resolve(returnFull ? { dataUrl: compressed, blob: null, metadata: null } : compressed);
         } catch (errCompress) {
           const reader = new FileReader();
-          reader.onload = function(re) { resolve(re.target.result); };
+          reader.onload = function(re) {
+            resolve(returnFull ? { dataUrl: re.target.result, blob: null, metadata: null } : re.target.result);
+          };
           reader.onerror = function() { resolve(null); };
           reader.readAsDataURL(file);
         }
@@ -530,6 +924,11 @@
     }
 
     function isModalOrSheetOpen() {
+      const loginScr = document.getElementById('login-screen');
+      if (loginScr && !loginScr.classList.contains('hidden')) {
+        const comp = window.getComputedStyle ? window.getComputedStyle(loginScr) : null;
+        if (!comp || comp.display !== 'none') return true;
+      }
       const openModal = document.querySelector('.modal-overlay.open, .modal-backdrop.open');
       if (openModal) return true;
       const sheet = document.getElementById('mobile-more-sheet');
@@ -537,8 +936,13 @@
       return false;
     }
 
+    function isInteractiveTouchTarget(target) {
+      if (!target || typeof target.closest !== 'function') return false;
+      return Boolean(target.closest('input, textarea, select, button, a, label, [contenteditable="true"], #login-screen'));
+    }
+
     document.addEventListener('touchstart', function(e) {
-      if (isPtrRefreshing || isModalOrSheetOpen()) return;
+      if (isPtrRefreshing || isModalOrSheetOpen() || isInteractiveTouchTarget(e.target)) return;
       if (!isAtTopOfScroll()) return;
       const touch = e.touches[0];
       touchStartY = touch.clientY;
@@ -548,7 +952,7 @@
     }, { passive: true });
 
     document.addEventListener('touchmove', function(e) {
-      if (isPtrRefreshing || isModalOrSheetOpen()) return;
+      if (isPtrRefreshing || isModalOrSheetOpen() || isInteractiveTouchTarget(e.target)) return;
       if (!isAtTopOfScroll()) return;
 
       const touch = e.touches[0];
@@ -632,7 +1036,9 @@
 
   async function ejecutarSincronizacionPullToRefresh() {
     // 1. Sincronizar cola offline hacia Supabase
-    if (typeof window.sincronizarPendientesSupabase === 'function') {
+    if (typeof window.processSyncQueue === 'function') {
+      try { await window.processSyncQueue(); } catch (eQ) {}
+    } else if (typeof window.sincronizarPendientesSupabase === 'function') {
       try { await window.sincronizarPendientesSupabase(); } catch (eQ) {}
     } else if (typeof window.syncSupabase === 'function') {
       try { await window.syncSupabase(); } catch (eS) {}
@@ -651,14 +1057,23 @@
       } else if (curView === 'levantamientos') {
         if (typeof window.renderLevantamientos === 'function') window.renderLevantamientos();
       } else if (curView === 'envios') {
-        if (typeof window.renderEnviosCards === 'function') window.renderEnviosCards();
+        if (typeof window.renderEnvios === 'function') window.renderEnvios();
+        else if (typeof window.renderEnviosCards === 'function') window.renderEnviosCards();
       } else if (curView === 'gastos') {
         if (typeof window.renderGastos === 'function') window.renderGastos();
       } else if (curView === 'calendario') {
-        if (typeof window.recargarCalendario === 'function') window.recargarCalendario();
+        if (typeof window.renderCalendario === 'function') window.renderCalendario();
+        else if (typeof window.recargarCalendario === 'function') window.recargarCalendario();
         else if (window.calendarInstance && typeof window.calendarInstance.refetchEvents === 'function') window.calendarInstance.refetchEvents();
+      } else if (curView === 'tickets') {
+        if (typeof window.renderTickets === 'function') window.renderTickets();
       } else if (curView === 'dashboard') {
-        if (typeof window.renderDashboardStats === 'function') window.renderDashboardStats();
+        if (typeof window.renderDashboardTecnicos === 'function') window.renderDashboardTecnicos();
+        if (typeof window.renderDashboardV2 === 'function') window.renderDashboardV2();
+        else if (typeof window.renderDashboardStats === 'function') window.renderDashboardStats();
+      }
+      if (typeof window.actualizarTodosLosBadges === 'function') {
+        window.actualizarTodosLosBadges();
       }
     } catch (eRender) {
       console.warn('[PTR] Error re-renderizando vista activa:', eRender);
@@ -771,6 +1186,11 @@
     window.syncCapacitorStatusBar = syncCapacitorStatusBar;
     window.capturarFotoNativa = capturarFotoNativa;
     window.comprimirImagenDataUrl = comprimirImagenDataUrl;
+    window.parsearExifFechaDeArrayBuffer = parsearExifFechaDeArrayBuffer;
+    window.extraerMetadataFotoExif = extraerMetadataFotoExif;
+    window.dibujarMarcaDeAguaEnCanvas = dibujarMarcaDeAguaEnCanvas;
+    window.procesarFotoConMarcaDeAgua = procesarFotoConMarcaDeAgua;
+    window.formatearFechaMarcaAgua = formatearFechaMarcaAgua;
     window.initPullToRefresh = initPullToRefresh;
     window.initPushNotifications = initPushNotifications;
     window.ejecutarSincronizacionPullToRefresh = ejecutarSincronizacionPullToRefresh;
@@ -789,6 +1209,11 @@
     initCapacitorAndroid: initCapacitorAndroid,
     capturarFotoNativa: capturarFotoNativa,
     comprimirImagenDataUrl: comprimirImagenDataUrl,
+    parsearExifFechaDeArrayBuffer: parsearExifFechaDeArrayBuffer,
+    extraerMetadataFotoExif: extraerMetadataFotoExif,
+    dibujarMarcaDeAguaEnCanvas: dibujarMarcaDeAguaEnCanvas,
+    procesarFotoConMarcaDeAgua: procesarFotoConMarcaDeAgua,
+    formatearFechaMarcaAgua: formatearFechaMarcaAgua,
     obtenerGeolocalizacionNativa: obtenerGeolocalizacionNativa,
     handleMobileFabClick: handleMobileFabClick,
     updateMobileFabVisibility: updateMobileFabVisibility,
