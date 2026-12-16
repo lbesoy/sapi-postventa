@@ -6453,6 +6453,118 @@ console.log('Test 92: Blindaje de Login Móvil (Anti-Congelamiento, IndexedDB Fa
   console.log('  ✅ Blindaje de Login Móvil (Anti-Congelamiento, IndexedDB Failsafe, CSS & PTR): OK');
 }
 
+// ---------------------------------------------------------------------------
+// Test 93: Optimización Disk IO & Rendimiento (Keyset Cursor, Caché TTL, 2 Oleadas, Debounce Realtime y SQL 0055)
+// ---------------------------------------------------------------------------
+console.log('Test 93: Optimización Disk IO & Rendimiento (Keyset Cursor, Caché TTL, 2 Oleadas, Debounce Realtime y SQL 0055)');
+{
+  const fs = await import('fs');
+  const path = await import('path');
+  const vm = await import('vm');
+  const rootDir = path.resolve(process.cwd());
+
+  const supaSrc = fs.readFileSync(path.join(rootDir, 'supabaseSync.js'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(rootDir, 'app.js'), 'utf8');
+  const capRoot = fs.readFileSync(path.join(rootDir, 'capacitor-bridge.js'), 'utf8');
+  const capMod = fs.readFileSync(path.join(rootDir, 'src/modules/capacitor-bridge.js'), 'utf8');
+  const mig55 = fs.readFileSync(path.join(rootDir, 'supabase/migrations/0055_optimize_disk_io_indexes.sql'), 'utf8');
+
+  // 1. Probar en vivo fetchTablePaginated con keyset pagination (gt + limit, SIN range/OFFSET) y helpers TTL
+  const lsStore93 = {};
+  const mockLS93 = {
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(lsStore93, k) ? lsStore93[k] : null),
+    setItem: (k, v) => { lsStore93[k] = String(v); },
+    removeItem: (k) => { delete lsStore93[k]; }
+  };
+  const keysetRows = [
+    { id: '001', nombre: 'A' },
+    { id: '002', nombre: 'B' },
+    { id: '003', nombre: 'C' },
+    { id: '004', nombre: 'D' },
+    { id: '005', nombre: 'E' }
+  ];
+  let gtCalls = 0;
+  let rangeCalls = 0;
+  const mockSb93 = {
+    from() {
+      let cursor = null;
+      let lim = 1000;
+      const chain = {
+        select() { return chain; },
+        order() { return chain; },
+        gt(col, val) { gtCalls++; cursor = val; return chain; },
+        lt(col, val) { cursor = val; return chain; },
+        limit(n) {
+          lim = n;
+          const filtered = cursor === null ? keysetRows : keysetRows.filter(r => r.id > cursor);
+          return Promise.resolve({ data: filtered.slice(0, lim), error: null });
+        },
+        range(from, to) {
+          rangeCalls++;
+          return Promise.resolve({ data: keysetRows.slice(from, to + 1), error: null });
+        }
+      };
+      return chain;
+    }
+  };
+
+  const sandboxWin93 = { supabaseClient: mockSb93, addEventListener() {}, dispatchEvent() {} };
+  const ctx93 = vm.createContext({
+    window: sandboxWin93,
+    localStorage: mockLS93,
+    navigator: { onLine: true },
+    console,
+    Date,
+    Set,
+    Map,
+    Promise,
+    setTimeout,
+    clearTimeout,
+    setInterval: () => 0,
+    clearInterval: () => {},
+    JSON,
+    Math,
+    Event: class Event { constructor(t) { this.type = t; } }
+  });
+  // Evaluar solo el bloque superior de helpers (TTL + fetchTablePaginated) para pruebas unitarias puras
+  const endMarkerIdx = supaSrc.indexOf('// --- IndexedDB Helper for Refacciones');
+  assert.ok(endMarkerIdx > 0, 'Debe encontrarse el bloque superior de fetchTablePaginated');
+  const topHelpersSrc = supaSrc.slice(0, endMarkerIdx);
+  vm.runInContext(topHelpersSrc, ctx93);
+
+  const fetchedKeyset = await sandboxWin93.fetchTablePaginated('refacciones', '*', 'id', true, null, 2);
+  assert.equal(fetchedKeyset.length, 5, 'Keyset pagination debe recuperar las 5 filas completas en páginas de 2');
+  assert.equal(gtCalls, 2, 'Keyset pagination debe usar .gt(id, cursor) para páginas 2 y 3');
+  assert.equal(rangeCalls, 0, 'Keyset pagination sobre id NO debe usar OFFSET (.range)');
+
+  // 2. Probar TTL Cache Helpers (fresh, forced bypass, invalidation)
+  assert.equal(sandboxWin93.isCatalogCacheFresh('refacciones', 60000), false, 'Sin timestamp previo el caché no debe estar fresco');
+  sandboxWin93.markCatalogCacheFresh('refacciones');
+  assert.equal(sandboxWin93.isCatalogCacheFresh('refacciones', 60000), true, 'Tras markCatalogCacheFresh el caché debe estar fresco');
+  sandboxWin93._isSyncManualForced = true;
+  assert.equal(sandboxWin93.isCatalogCacheFresh('refacciones', 60000), false, 'Sincronización manual forzada debe omitir el caché TTL');
+  sandboxWin93._isSyncManualForced = false;
+  sandboxWin93.invalidarCacheCatalogos('refacciones');
+  assert.equal(sandboxWin93.isCatalogCacheFresh('refacciones', 60000), false, 'invalidarCacheCatalogos debe invalidar la clave');
+
+  // 3. Verificar protecciones estructurales en supabaseSync.js, app.js y capacitor-bridge.js
+  assert.ok(supaSrc.includes('TAB_RECONCILE_COOLDOWN_MS = 15 * 60 * 1000'), 'visibilitychange debe usar cooldown de 15 minutos');
+  assert.ok(supaSrc.includes('if (window._isSyncManualForced && typeof window.cargarDatosDeSupabase === \'function\')'), 'processSyncQueue automático no debe re-descargar las 25 tablas');
+  assert.ok(supaSrc.includes('// OLEADA 1 (Prioridad operativa)') && supaSrc.includes('// OLEADA 2 (Módulos secundarios'), 'cargarDatosDeSupabase debe ejecutarse en 2 oleadas priorizadas');
+  assert.ok(supaSrc.includes('window._realtimeUiDispatchTimer'), 'Realtime handleUpdate debe hacer debounce de supabase_datos_cargados');
+  assert.ok(!appSrc.includes('Sesión de Supabase Auth validada/refrescada en segundo plano.\');\n                if (window.cargarDatosDeSupabase)'), 'app.js no debe duplicar cargarDatosDeSupabase tras entrarApp');
+  for (const [label, src] of [['root', capRoot], ['src/modules', capMod]]) {
+    assert.ok(src.includes('NET_SYNC_COOLDOWN_MS = 5 * 60 * 1000'), `${label} capacitor-bridge.js debe aplicar cooldown de 5 min en networkStatusChange`);
+  }
+
+  // 4. Verificar migración SQL 0055 (índices parciales PDF + FK orden_bitacora/refacciones/firmas)
+  assert.ok(mig55.includes('idx_tickets_has_pdf_cotizacion') && mig55.includes('WHERE pdf_cotizacion IS NOT NULL'), 'Migración 0055 debe crear índice parcial para pdf_cotizacion');
+  assert.ok(mig55.includes('idx_tickets_has_pdf_pedido') && mig55.includes('WHERE pdf_pedido IS NOT NULL'), 'Migración 0055 debe crear índice parcial para pdf_pedido');
+  assert.ok(mig55.includes('idx_orden_bitacora_orden_id') && mig55.includes('idx_orden_refacciones_orden_id') && mig55.includes('idx_orden_firmas_orden_id'), 'Migración 0055 debe indexar tablas hijas de ordenes');
+
+  console.log('  ✅ Optimización Disk IO & Rendimiento (Keyset Cursor, Caché TTL, 2 Oleadas, Debounce Realtime y SQL 0055): OK');
+}
+
 console.log('\n🎉 ¡TODAS LAS PRUEBAS DE MÓDULOS PASARON CON ÉXITO (100%)!\n');
 process.exit(0);
 

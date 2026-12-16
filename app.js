@@ -1632,27 +1632,17 @@ function inicializarApp() {
        }
        entrarApp({ id: saved.userId, rol: saved.viewMode, nombre: saved.nombre, empresa: saved.empresa });
 
-       // Sincronizar y refrescar estado de sesión de Supabase en segundo plano
-       if (window.supabaseClient) {
-          if (saved.userId === 'superadmin' || saved.userId === 'tecnico_test') {
-            console.log('[Auth] Usuario backdoor detectado. Iniciando descarga de base de datos en segundo plano...');
-            if (window.cargarDatosDeSupabase) {
-              window.cargarDatosDeSupabase().catch(console.error);
+       // Validar estado de sesión de Supabase en segundo plano (entrarApp ya disparó cargarDatosDeSupabase)
+       if (window.supabaseClient && saved.userId !== 'superadmin' && saved.userId !== 'tecnico_test') {
+          window.supabaseClient.auth.getSession().then(({ data: { session } }) => {
+            if (session) {
+              console.log('[Auth] Sesión de Supabase Auth validada/refrescada en segundo plano.');
+            } else if (navigator.onLine) {
+              console.warn('[Auth] Sesión de Supabase expirada. Redirigiendo a Login...');
+              localStorage.removeItem('eurorep_session');
+              window.location.reload();
             }
-          } else {
-            window.supabaseClient.auth.getSession().then(({ data: { session } }) => {
-              if (session) {
-                console.log('[Auth] Sesión de Supabase Auth validada/refrescada en segundo plano.');
-                if (window.cargarDatosDeSupabase) {
-                  window.cargarDatosDeSupabase().catch(console.error);
-                }
-              } else if (navigator.onLine) {
-                console.warn('[Auth] Sesión de Supabase expirada. Redirigiendo a Login...');
-                localStorage.removeItem('eurorep_session');
-                window.location.reload();
-              }
-            }).catch(err => console.error('[Auth] Error al refrescar sesión de Supabase:', err));
-          }
+          }).catch(err => console.error('[Auth] Error al refrescar sesión de Supabase:', err));
         }
     } else if (window.supabaseClient) {
        window.supabaseClient.auth.getSession().then(({ data: { session } }) => {

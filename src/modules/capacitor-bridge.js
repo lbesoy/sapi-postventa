@@ -160,6 +160,8 @@
       if (window.Capacitor.isPluginAvailable && window.Capacitor.isPluginAvailable('Network')) {
         try {
           const { Network } = window.Capacitor.Plugins;
+          let lastNetFullSyncAt = 0;
+          const NET_SYNC_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutos entre descargas completas por cambio de red
           Network.addListener('networkStatusChange', function(status) {
             console.log('[Capacitor Network] Cambio de conectividad:', status.connected ? 'ONLINE' : 'OFFLINE');
             if (status.connected) {
@@ -168,10 +170,14 @@
               } else if (typeof window.sincronizarPendientesSupabase === 'function') {
                 window.sincronizarPendientesSupabase();
               }
-              if (typeof window.cargarDatosDeSupabase === 'function') {
-                window.cargarDatosDeSupabase();
-              } else if (typeof window.syncSupabase === 'function') {
-                window.syncSupabase();
+              const now = Date.now();
+              if ((now - lastNetFullSyncAt) > NET_SYNC_COOLDOWN_MS && !window._isSyncingFromSupabase) {
+                lastNetFullSyncAt = now;
+                if (typeof window.cargarDatosDeSupabase === 'function') {
+                  window.cargarDatosDeSupabase();
+                } else if (typeof window.syncSupabase === 'function') {
+                  window.syncSupabase();
+                }
               }
               if (typeof window.showToast === 'function') {
                 window.showToast('Conexión reestablecida: Datos sincronizados con el servidor.', 'success');

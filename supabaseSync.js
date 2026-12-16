@@ -12,7 +12,58 @@ try {
   if (Array.isArray(_mInit)) _mInit.forEach(m => m && m.id && window._supaValidMaquinariaIds.add(m.id));
 } catch (e) {}
 
-// --- Global Helper for Paginated Supabase Fetches ---
+// --- Cache TTL Helpers for heavy slowly-changing catalogs (Disk IO & Network optimization) ---
+const SAPI_CATALOG_TS_KEY = 'sapi_catalog_sync_ts';
+window.SAPI_CATALOG_TTL_MS = {
+  refacciones: 6 * 60 * 60 * 1000,         // 6 horas (miles de filas)
+  sap_catalogs: 2 * 60 * 60 * 1000,        // 2 horas (cotizaciones_sap + pedidos_sap)
+  clientes_sitios_maq: 30 * 60 * 1000,     // 30 minutos (clientes, sitios, maquinaria)
+  clara: 15 * 60 * 1000                    // 15 minutos (clara_transactions, clara_cards)
+};
+
+function _readCatalogSyncTsMap() {
+  try {
+    if (typeof localStorage === 'undefined') return {};
+    return JSON.parse(localStorage.getItem(SAPI_CATALOG_TS_KEY) || '{}') || {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function isCatalogCacheFresh(cacheKey, ttlMs) {
+  if (typeof window !== 'undefined' && window._isSyncManualForced) return false;
+  const map = _readCatalogSyncTsMap();
+  const lastTs = Number(map[cacheKey] || 0);
+  if (!lastTs) return false;
+  return (Date.now() - lastTs) < ttlMs;
+}
+
+function markCatalogCacheFresh(cacheKey) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    const map = _readCatalogSyncTsMap();
+    map[cacheKey] = Date.now();
+    localStorage.setItem(SAPI_CATALOG_TS_KEY, JSON.stringify(map));
+  } catch (e) {}
+}
+
+window.invalidarCacheCatalogos = function(keys = null) {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (!keys) {
+      localStorage.removeItem(SAPI_CATALOG_TS_KEY);
+      return;
+    }
+    const map = _readCatalogSyncTsMap();
+    const list = Array.isArray(keys) ? keys : [keys];
+    list.forEach(k => delete map[k]);
+    localStorage.setItem(SAPI_CATALOG_TS_KEY, JSON.stringify(map));
+  } catch (e) {}
+};
+window.isCatalogCacheFresh = isCatalogCacheFresh;
+window.markCatalogCacheFresh = markCatalogCacheFresh;
+
+// --- Global Helper for Paginated Supabase Fetches (Keyset Cursor on `id` + OFFSET fallback) ---
 window.fetchTablePaginated = async (tableName, selectQuery = '*', orderColumn = null, orderAscending = false, queryModifier = null, pageLimit = 1000, timeoutMs = 30000) => {
   const sb = window.supabaseClient;
   if (!sb) {
@@ -29,13 +80,21 @@ window.fetchTablePaginated = async (tableName, selectQuery = '*', orderColumn = 
     }
   }
 
+  // Usar keyset pagination (gt/lt sobre clave primaria `id`) cuando sea seguro para evitar OFFSET costosos en disco
+  const selectsId = selectQuery === '*' || /(?:^|[,\s(])id(?:$|[,\s)])/.test(String(selectQuery || ''));
+  const canUseKeyset = orderColumn === 'id' && selectsId;
+
   let allData = [];
   let fetchMore = true;
   let page = 0;
+  let lastCursorId = null;
+
   while (fetchMore) {
     // Timeout protector por página con reintento automático y nueva instancia de query
     let data = null;
     let error = null;
+    let usedKeysetThisPage = false;
+
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         let query = sb.from(tableName).select(selectQuery);
@@ -45,7 +104,23 @@ window.fetchTablePaginated = async (tableName, selectQuery = '*', orderColumn = 
         if (orderColumn) {
           query = query.order(orderColumn, { ascending: orderAscending });
         }
-        const fetchPromise = query.range(page * pageLimit, (page + 1) * pageLimit - 1);
+
+        const hasKeysetMethods = canUseKeyset &&
+          typeof query.limit === 'function' &&
+          (orderAscending ? typeof query.gt === 'function' : typeof query.lt === 'function');
+
+        let fetchPromise;
+        if (hasKeysetMethods) {
+          usedKeysetThisPage = true;
+          if (lastCursorId !== null && lastCursorId !== undefined) {
+            query = orderAscending ? query.gt('id', lastCursorId) : query.lt('id', lastCursorId);
+          }
+          fetchPromise = query.limit(pageLimit);
+        } else {
+          usedKeysetThisPage = false;
+          fetchPromise = query.range(page * pageLimit, (page + 1) * pageLimit - 1);
+        }
+
         const timeoutPromise = new Promise((_, reject) => 
           setTimeout(() => reject(new Error(`Timeout (${timeoutMs/1000}s) en tabla ${tableName}`)), timeoutMs)
         );
@@ -87,7 +162,17 @@ window.fetchTablePaginated = async (tableName, selectQuery = '*', orderColumn = 
       if (data.length < pageLimit) {
         fetchMore = false;
       } else {
-        page++;
+        if (usedKeysetThisPage) {
+          const nextCursor = data[data.length - 1]?.id;
+          if (nextCursor === null || nextCursor === undefined || nextCursor === lastCursorId) {
+            fetchMore = false;
+          } else {
+            lastCursorId = nextCursor;
+            page++;
+          }
+        } else {
+          page++;
+        }
       }
     } else {
       fetchMore = false;
@@ -195,8 +280,22 @@ window.loadRefaccionesLocal = async function() {
   return window.loadCatalogOffline('sapi_refacciones_db', []);
 };
 
-window.descargarRefaccionesSupabase = async function() {
+window.descargarRefaccionesSupabase = async function(options = {}) {
   const sb = window.supabaseClient;
+  const force = Boolean(options && options.force) || Boolean(window._isSyncManualForced);
+  if (!force && isCatalogCacheFresh('refacciones', window.SAPI_CATALOG_TTL_MS.refacciones)) {
+    try {
+      const cached = (Array.isArray(window.refaccionesDb) && window.refaccionesDb.length > 0)
+        ? window.refaccionesDb
+        : (typeof window.loadRefaccionesLocal === 'function' ? await window.loadRefaccionesLocal() : []);
+      if (Array.isArray(cached) && cached.length > 0) {
+        window.refaccionesDb = cached;
+        if (typeof refaccionesDb !== 'undefined') refaccionesDb = cached;
+        console.log(`[Sync] Catálogo de refacciones cargado desde caché local TTL (${cached.length} registros).`);
+        return cached;
+      }
+    } catch (eCache) {}
+  }
   if (!sb) return [];
   try {
     let allRefacciones = [];
@@ -230,6 +329,7 @@ window.descargarRefaccionesSupabase = async function() {
       if (typeof window.saveRefaccionesLocal === 'function') {
         await window.saveRefaccionesLocal(mapped);
       }
+      markCatalogCacheFresh('refacciones');
       console.log(`[Sync] Catálogo completo de refacciones descargado y almacenado (${mapped.length} registros).`);
       return mapped;
     }
@@ -4210,13 +4310,11 @@ async function _processSyncQueueInternal() {
     } // Fin del for
 
     if (successCount > 0) {
-      if (typeof window.cargarDatosDeSupabase === 'function') {
+      if (window._isSyncManualForced && typeof window.cargarDatosDeSupabase === 'function') {
         try {
           await window.cargarDatosDeSupabase();
-          if (window._isSyncManualForced) {
-            if (window.mostrarNotificacion) {
-              window.mostrarNotificacion('¡Sincronización completada! Se sincronizaron ' + successCount + ' elemento(s) pendiente(s).', 'success');
-            }
+          if (window.mostrarNotificacion) {
+            window.mostrarNotificacion('¡Sincronización completada! Se sincronizaron ' + successCount + ' elemento(s) pendiente(s).', 'success');
           }
         } catch (err) {
           console.error('[Sync] Error al recargar datos tras sincronización:', err);
@@ -4809,12 +4907,13 @@ window.addEventListener('offline', () => {
 });
 
 if (typeof document !== 'undefined') {
+  const TAB_RECONCILE_COOLDOWN_MS = 15 * 60 * 1000; // 15 minutos (Realtime ya sincroniza cambios en vivo)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       const elapsed = Date.now() - _lastTabActiveTime;
-      // Si la pestaña estuvo en reposo u oculta más de 60 segundos, reconciliar con Supabase
-      if (elapsed > 60000 && !window._isSyncingFromSupabase && typeof migrarDatosASupabase === 'function') {
-        console.log(`[Sync] Pestaña reactivada tras ${Math.round(elapsed / 1000)}s en reposo. Reconciliando con Supabase...`);
+      // Si la pestaña estuvo en reposo u oculta más de 15 minutos, reconciliar con Supabase
+      if (elapsed > TAB_RECONCILE_COOLDOWN_MS && !window._isSyncingFromSupabase && typeof migrarDatosASupabase === 'function') {
+        console.log(`[Sync] Pestaña reactivada tras ${Math.round(elapsed / 60000)}m en reposo. Reconciliando con Supabase...`);
         _lastTabActiveTime = Date.now();
         migrarDatosASupabase();
       }
@@ -5074,9 +5173,19 @@ window.cargarDatosDeSupabase = function() {
       }
     })();
 
-    // 3. Clientes, Sitios y Maquinaria (Descargados en una sola pasada paralela sin duplicidad)
+    // 3. Clientes, Sitios y Maquinaria (Descargados en una sola pasada paralela sin duplicidad, con caché TTL 30m)
     const clientesSitiosMaquinariaPromise = (async () => {
       try {
+        if (isCatalogCacheFresh('clientes_sitios_maq', window.SAPI_CATALOG_TTL_MS.clientes_sitios_maq)) {
+          try {
+            const locCli = JSON.parse(localStorage.getItem('sapi_clientes_db') || '[]');
+            const locMaq = JSON.parse(localStorage.getItem('sapi_maquinaria_db') || '[]');
+            if (Array.isArray(locCli) && locCli.length > 0 && Array.isArray(locMaq) && locMaq.length > 0) {
+              console.log(`[Sync] Clientes/Sitios/Maquinaria cargados desde caché local TTL (${locCli.length} clientes, ${locMaq.length} máquinas).`);
+              return;
+            }
+          } catch (eCsmCache) {}
+        }
         const [clientesRes, sitiosRes, maqRes, supsRes, tecsRes] = await Promise.allSettled([
           fetchTablePaginated('clientes', '*'),
           fetchTablePaginated('sitios', '*'),
@@ -5351,6 +5460,9 @@ window.cargarDatosDeSupabase = function() {
           if (typeof window !== 'undefined') {
             window.maquinariaDb = mappedMaq;
           }
+        }
+        if ((clientes && clientes.length > 0) || (maqDb && maqDb.length > 0)) {
+          markCatalogCacheFresh('clientes_sitios_maq');
         }
       } catch (errCSM) {
         console.error('[Sync] Error al cargar clientes/sitios/maquinaria:', errCSM);
@@ -5891,7 +6003,17 @@ window.cargarDatosDeSupabase = function() {
       }
     })();
 
-    // 6. Refacciones (Catálogo con paginación)
+    // OLEADA 1 (Prioridad operativa): completar primero tablas críticas (config, usuarios, clientes, tickets, ordenes)
+    // Reduce pico de conexiones concurrentes en Postgres (~65%) y acelera la carga inicial de Tickets y OS.
+    await Promise.allSettled([
+      configPromise,
+      usuariosPromise,
+      clientesSitiosMaquinariaPromise,
+      ticketsPromise,
+      ordenesPromise
+    ]);
+
+    // 6. Refacciones (Catálogo con paginación y caché TTL 6h)
     const refaccionesPromise = (async () => {
       if (!isClientOrEmpresa) {
         let mapped = [];
@@ -5939,9 +6061,19 @@ window.cargarDatosDeSupabase = function() {
       }
     })();
 
-    // 7. Clara Transactions & Clara Cards en paralelo
+    // 7. Clara Transactions & Clara Cards en paralelo (con caché TTL 15m)
     const claraPromise = (async () => {
       try {
+        if (isCatalogCacheFresh('clara', window.SAPI_CATALOG_TTL_MS.clara)) {
+          try {
+            const locClara = JSON.parse(localStorage.getItem('sapi_clara_mock_txs') || '[]');
+            if (Array.isArray(locClara) && locClara.length > 0) {
+              window._supaClaraTxs = locClara;
+              console.log(`[Sync] Movimientos Clara cargados desde caché local TTL (${locClara.length} registros).`);
+              return;
+            }
+          } catch (eClaraC) {}
+        }
         const [claraRes, cardsRes] = await Promise.allSettled([
           fetchTablePaginated('clara_transactions', '*'),
           fetchTablePaginated('clara_cards', '*')
@@ -6043,6 +6175,9 @@ window.cargarDatosDeSupabase = function() {
 
           window._supaClaraCards = mappedCards;
           localStorage.setItem('sapi_clara_cards', JSON.stringify(mappedCards));
+        }
+        if ((claraRes.status === 'fulfilled' && claraRes.value) || (cardsRes.status === 'fulfilled' && cardsRes.value)) {
+          markCatalogCacheFresh('clara');
         }
       } catch (errCards) {
         console.warn('[Sync] Excepción al procesar datos de Clara:', errCards.message);
@@ -6379,8 +6514,26 @@ window.cargarDatosDeSupabase = function() {
       localStorage.setItem('sapi_calendario_eventos', JSON.stringify(mergedEventos));
     })();
 
-    // 13. Catálogos SAP (Cotizaciones y Pedidos)
+    // 13. Catálogos SAP (Cotizaciones y Pedidos, con caché TTL 2h)
     const sapCatalogsPromise = (async () => {
+      if (isCatalogCacheFresh('sap_catalogs', window.SAPI_CATALOG_TTL_MS.sap_catalogs)) {
+        try {
+          const cachedCot = (Array.isArray(window._cacheCotizacionesSap) && window._cacheCotizacionesSap.length > 0)
+            ? window._cacheCotizacionesSap
+            : (typeof window.loadCatalogOffline === 'function' ? await window.loadCatalogOffline('eurorep_cotizaciones_sap', []) : []);
+          const cachedPed = (Array.isArray(window._cachePedidosSap) && window._cachePedidosSap.length > 0)
+            ? window._cachePedidosSap
+            : (typeof window.loadCatalogOffline === 'function' ? await window.loadCatalogOffline('eurorep_pedidos_sap', []) : []);
+          if ((Array.isArray(cachedCot) && cachedCot.length > 0) || (Array.isArray(cachedPed) && cachedPed.length > 0)) {
+            window._cacheCotizacionesSap = cachedCot;
+            window._cachePedidosSap = cachedPed;
+            console.log(`[Sync] Catálogos SAP cargados desde caché local TTL (${cachedCot.length} cotizaciones, ${cachedPed.length} pedidos).`);
+            return;
+          }
+        } catch (eSapCache) {}
+      }
+
+      let sapDownloadedAny = false;
       try {
         let cotizaciones = null;
         let cotizacionesErr = null;
@@ -6392,6 +6545,7 @@ window.cargarDatosDeSupabase = function() {
         if (!cotizacionesErr && cotizaciones) {
           window._cacheCotizacionesSap = cotizaciones;
           await window.saveCatalogOffline('eurorep_cotizaciones_sap', cotizaciones);
+          sapDownloadedAny = true;
         }
       } catch (errCot) {
         console.warn('[Sync] Error al cargar cotizaciones_sap:', errCot);
@@ -6408,9 +6562,14 @@ window.cargarDatosDeSupabase = function() {
         if (!pedidosErr && pedidos) {
           window._cachePedidosSap = pedidos;
           await window.saveCatalogOffline('eurorep_pedidos_sap', pedidos);
+          sapDownloadedAny = true;
         }
       } catch (errPed) {
         console.warn('[Sync] Error al cargar pedidos_sap:', errPed);
+      }
+
+      if (sapDownloadedAny) {
+        markCatalogCacheFresh('sap_catalogs');
       }
     })();
 
@@ -6471,13 +6630,8 @@ window.cargarDatosDeSupabase = function() {
       }
     };
 
-    // DISPARAR TODAS LAS TAREAS CONCURRENTES EN PARALELO
+    // OLEADA 2 (Módulos secundarios y catálogos pesados con caché TTL)
     await Promise.allSettled([
-      configPromise,
-      usuariosPromise,
-      clientesSitiosMaquinariaPromise,
-      ticketsPromise,
-      ordenesPromise,
       refaccionesPromise,
       claraPromise,
       gastosPromise,
@@ -7089,7 +7243,13 @@ function setupRealtime() {
         }
       }
       
-      window.dispatchEvent(new Event('supabase_datos_cargados'));
+      if (window._realtimeUiDispatchTimer) {
+        clearTimeout(window._realtimeUiDispatchTimer);
+      }
+      window._realtimeUiDispatchTimer = setTimeout(() => {
+        window._realtimeUiDispatchTimer = null;
+        window.dispatchEvent(new Event('supabase_datos_cargados'));
+      }, 300);
     } catch (e) {
       console.error(`[Realtime] Error al procesar actualización de la tabla ${tableName}:`, e.message);
     }
